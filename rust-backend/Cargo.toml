@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "api-gateway",
     "analytics", "e2e-tests",
     "inventory-management",
     "logistics",
@@ -60,6 +61,9 @@ reqwest = { version = "0.12.5", features = ["json"] }
 
 # Error handling
 thiserror = "2"
+
+actix-ws = "0.3.0"
+tokio-cron-scheduler = "0.13.0"
 
 # Async utilities
 futures-util = "0.3.30"

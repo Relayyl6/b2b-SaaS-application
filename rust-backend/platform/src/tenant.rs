@@ -65,6 +65,7 @@ pub struct TenantContext {
     pub feature_flags: HashMap<String, bool>,
     pub auth_method: AuthMethod,
     pub db_connection_url: Option<String>,
+    pub currency: Option<String>,
 }
 
 impl TenantContext {
@@ -83,6 +84,7 @@ impl TenantContext {
             feature_flags: HashMap::new(),
             auth_method,
             db_connection_url: None,
+            currency: None,
         }
     }
 

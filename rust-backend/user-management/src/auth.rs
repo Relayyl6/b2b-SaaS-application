@@ -43,8 +43,19 @@ pub fn create_jwt_with_tenant(
     role: &UserRole,
     tenant_id: Uuid,
     tier: platform::tenant::PricingTier,
-    secret: &str,
+    _secret: &str, // kept for signature compat, ignored - we use RSA private key from env
 ) -> Result<(String, String), jsonwebtoken::errors::Error> {
+    // Load RSA private key from environment (injected by CI/CD or .env file)
+    let private_key_pem = std::env::var("JWT_PRIVATE_KEY")
+        .expect("JWT_PRIVATE_KEY must be set — provide the RSA private key PEM for JWT signing");
+
+    let encoding_key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes())
+        .expect("JWT_PRIVATE_KEY is not a valid RSA PEM private key");
+
+    // RS256 header — kid must match the `kid` field in your jwks.json
+    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+    header.kid = Some("caas_prod_key_001".to_string());
+
     let access_exp = chrono::Utc::now()
         .checked_add_signed(chrono::Duration::minutes(15))
         .unwrap()
@@ -60,7 +71,7 @@ pub fn create_jwt_with_tenant(
         role: role.clone(),
         exp: access_exp,
         tenant_id,
-        tier,
+        tier: tier.clone(),
     };
 
     let refresh_claims = Claims {
@@ -71,17 +82,8 @@ pub fn create_jwt_with_tenant(
         tier,
     };
 
-    let access_token = encode(
-        &Header::default(),
-        &access_claims,
-        &EncodingKey::from_secret(secret.as_ref()),
-    )?;
-
-    let refresh_token = encode(
-        &Header::default(),
-        &refresh_claims,
-        &EncodingKey::from_secret(secret.as_ref()),
-    )?;
+    let access_token = encode(&header, &access_claims, &encoding_key)?;
+    let refresh_token = encode(&header, &refresh_claims, &encoding_key)?;
 
     Ok((access_token, refresh_token))
 }

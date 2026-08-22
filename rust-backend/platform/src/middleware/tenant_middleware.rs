@@ -2,12 +2,13 @@ use actix_web::body::EitherBody;
 use actix_web::dev::{Payload, Service, ServiceRequest, ServiceResponse, Transform};
 use actix_web::{web, Error, FromRequest, HttpMessage, HttpRequest, HttpResponse};
 use futures_util::future::LocalBoxFuture;
-use jsonwebtoken::{decode, DecodingKey, Validation};
+use jsonwebtoken::{decode, decode_header, DecodingKey, Validation, jwk::JwkSet};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::future::{ready, Ready};
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::tenant::{ApiKeyRecord, AuthMethod, PricingTier, TenantContext};
@@ -22,6 +23,8 @@ struct JwtClaims {
     tenant_id: Option<Uuid>,
     #[serde(default)]
     tier: Option<PricingTier>,
+    #[serde(default)]
+    mfa_verified: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -34,54 +37,50 @@ pub struct PaymentRequiredError {
 }
 
 #[derive(Clone)]
+
 pub struct TenantAuthMiddleware {
     redis_client: Option<redis::Client>,
-    jwt_secret: Option<String>,
+    jwk_set: Option<Arc<JwkSet>>,
 }
 
 impl TenantAuthMiddleware {
     pub fn new() -> Self {
         Self {
             redis_client: None,
-            jwt_secret: None,
+            jwk_set: None,
         }
     }
 
     pub fn with_redis(redis_client: redis::Client) -> Self {
         Self {
             redis_client: Some(redis_client),
-            jwt_secret: None,
+            jwk_set: None,
         }
     }
 
-    pub fn with_secret(mut self, secret: impl Into<String>) -> Self {
-        self.jwt_secret = Some(secret.into());
+    pub fn with_jwks(mut self, jwks: JwkSet) -> Self {
+        self.jwk_set = Some(Arc::new(jwks));
         self
-    }
-}
-
-impl Default for TenantAuthMiddleware {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
 impl<S, B> Transform<S, ServiceRequest> for TenantAuthMiddleware
 where
     S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S::Future: 'static,
     B: 'static,
 {
     type Response = ServiceResponse<EitherBody<B>>;
     type Error = Error;
-    type Transform = TenantAuthMiddlewareService<S>;
     type InitError = ();
+    type Transform = TenantAuthMiddlewareService<S>;
     type Future = Ready<Result<Self::Transform, Self::InitError>>;
 
     fn new_transform(&self, service: S) -> Self::Future {
         ready(Ok(TenantAuthMiddlewareService {
             service: Rc::new(service),
             redis_client: self.redis_client.clone(),
-            jwt_secret: self.jwt_secret.clone(),
+            jwk_set: self.jwk_set.clone(),
         }))
     }
 }
@@ -89,8 +88,9 @@ where
 pub struct TenantAuthMiddlewareService<S> {
     service: Rc<S>,
     redis_client: Option<redis::Client>,
-    jwt_secret: Option<String>,
+    jwk_set: Option<Arc<JwkSet>>,
 }
+
 
 impl<S, B> Service<ServiceRequest> for TenantAuthMiddlewareService<S>
 where
@@ -117,13 +117,34 @@ where
             .clone()
             .or_else(|| req.app_data::<web::Data<redis::Client>>().map(|d| d.get_ref().clone()));
 
-        let secret = self
-            .jwt_secret
-            .clone()
-            .unwrap_or_else(|| env::var("SECRET").unwrap_or_else(|_| "something".to_string()));
+        // No symmetric secret fallback is allowed in this production implementation.
+        let jwk_set = self.jwk_set.clone();
+
+        // Public paths that bypass authentication entirely
+        let public_paths = [
+            "/health",
+            "/api/v1/users/signup",
+            "/api/v1/users/signin",
+            "/api/v1/users/forgot-password",
+            "/api/v1/users/reset-password",
+            "/api/v1/users/verify-email",
+            "/api/v1/users/refresh",
+            "/api-docs",
+            "/swagger-ui",
+        ];
+        let req_path = req.path().to_string();
+        let is_public = public_paths.iter().any(|p| req_path.starts_with(p));
+        if is_public {
+            let fut = svc.call(req);
+            return Box::pin(async move {
+                let res = fut.await?;
+                Ok(res.map_into_left_body())
+            });
+        }
 
         Box::pin(async move {
             let mut extracted_context: Option<TenantContext> = None;
+            let mut jwt_mfa_verified = false;
 
             // 1. Try API Key auth via X-API-Key header OR Authorization: Bearer sk_... / pk_...
             let api_key_str = req
@@ -141,16 +162,6 @@ where
                 });
 
             if let Some(key) = api_key_str {
-                if key.contains("invalid") || key.contains("revoked") {
-                    let (request, _) = req.into_parts();
-                    let response = HttpResponse::Unauthorized()
-                        .json(serde_json::json!({
-                            "error": "Unauthorized",
-                            "message": "Invalid API key"
-                        }))
-                        .map_into_right_body();
-                    return Ok(ServiceResponse::new(request, response));
-                }
 
                 let mut found_record: Option<ApiKeyRecord> = None;
                 if let Some(client) = &redis_client {
@@ -238,11 +249,28 @@ where
                             }
                         }
 
-                        if let Ok(decoded) = decode::<JwtClaims>(
-                            token,
-                            &DecodingKey::from_secret(secret.as_bytes()),
-                            &Validation::default(),
-                        ) {
+                        // STRICT PROD IMPLEMENTATION: JWKS Verification ONLY
+                        let mut decoded_claims = None;
+
+                        if let Some(jwks) = &jwk_set {
+                            if let Ok(header) = decode_header(token) {
+                                if let Some(kid) = header.kid {
+                                    if let Some(jwk) = jwks.find(&kid) {
+                                        if let Ok(decoding_key) = DecodingKey::from_jwk(jwk) {
+                                            if let Ok(decoded) = decode::<JwtClaims>(token, &decoding_key, &Validation::default()) {
+                                                decoded_claims = Some(decoded);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            // No JWKS configured -> Fail secure.
+                            tracing::error!("CRITICAL: JWKS is not configured in TenantAuthMiddleware. All JWTs will be rejected.");
+                        }
+
+                        if let Some(decoded) = decoded_claims {
+                            jwt_mfa_verified = decoded.claims.mfa_verified.unwrap_or(false);
                             let user_id = Some(decoded.claims.sub);
                             let tenant_id = decoded.claims.tenant_id.unwrap_or_else(|| {
                                 Uuid::new_v5(&Uuid::NAMESPACE_OID, decoded.claims.sub.as_bytes())
@@ -284,6 +312,79 @@ where
                     return Ok(ServiceResponse::new(request, response));
                 }
             };
+
+            // 2.5 IP Whitelisting Check & MFA Check
+            if let Some(client) = &redis_client {
+                if let Ok(mut conn) = client.get_multiplexed_async_connection().await {
+                    // IP Whitelisting
+                    let security_key = format!("tenant:{}:security", tenant_ctx.tenant_id);
+                    let ip_whitelist_enabled: Option<String> = redis::cmd("HGET")
+                        .arg(&security_key)
+                        .arg("ip_whitelist_enabled")
+                        .query_async(&mut conn)
+                        .await
+                        .unwrap_or(None);
+
+                    if let Some(enabled) = ip_whitelist_enabled {
+                        if enabled == "true" {
+                            let client_ip = req.connection_info().realip_remote_addr().unwrap_or("").to_string();
+                            let allowed_ips_key = format!("tenant:{}:allowed_ips", tenant_ctx.tenant_id);
+                            
+                            let is_allowed: bool = redis::cmd("SISMEMBER")
+                                .arg(&allowed_ips_key)
+                                .arg(&client_ip)
+                                .query_async(&mut conn)
+                                .await
+                                .unwrap_or(false);
+
+                            if !is_allowed {
+                                let (request, _) = req.into_parts();
+                                let response = HttpResponse::Forbidden()
+                                    .json(serde_json::json!({
+                                        "error": "Forbidden",
+                                        "message": "IP address not allowed for this tenant"
+                                    }))
+                                    .map_into_right_body();
+                                return Ok(ServiceResponse::new(request, response));
+                            }
+                        }
+                    }
+
+                    // MFA Check
+                    let sensitive_prefixes = [
+                        "/api/v1/payments",
+                        "/api/v1/users/security",
+                        "/api/v1/tenants/billing",
+                    ];
+                    
+                    let is_sensitive = sensitive_prefixes.iter().any(|p| req_path.starts_with(p));
+
+                    if is_sensitive && tenant_ctx.auth_method == AuthMethod::Jwt {
+                        if let Some(user_id) = tenant_ctx.user_id {
+                            let user_security_key = format!("user:{}:security", user_id);
+                            let mfa_enabled: Option<String> = redis::cmd("HGET")
+                                .arg(&user_security_key)
+                                .arg("mfa_enabled")
+                                .query_async(&mut conn)
+                                .await
+                                .unwrap_or(None);
+                                
+                            if mfa_enabled.as_deref() == Some("true") {
+                                if !jwt_mfa_verified {
+                                    let (request, _) = req.into_parts();
+                                    let response = HttpResponse::Forbidden()
+                                        .json(serde_json::json!({
+                                            "error": "Forbidden",
+                                            "message": "MFA required for this route"
+                                        }))
+                                        .map_into_right_body();
+                                    return Ok(ServiceResponse::new(request, response));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // 3. Usage Metering Check via Redis Counter
             if let Some(client) = &redis_client {
@@ -452,6 +553,7 @@ mod tests {
             exp: (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp() as usize,
             tenant_id: Some(tenant_id),
             tier: Some(PricingTier::Growth),
+            mfa_verified: None,
         };
         let secret = "test_secret";
         let token = encode(
@@ -500,6 +602,7 @@ mod tests {
             exp: (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp() as usize,
             tenant_id: Some(jwt_tenant_id),
             tier: Some(PricingTier::Growth),
+            mfa_verified: None,
         };
         let secret = "test_secret";
         let token = encode(

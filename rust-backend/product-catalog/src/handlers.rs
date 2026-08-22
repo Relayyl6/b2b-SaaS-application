@@ -13,6 +13,32 @@ use redis::AsyncCommands;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+async fn get_exchange_rate(
+    redis_client: &redis::Client,
+    currency: &str,
+) -> f64 {
+    if currency == "USD" {
+        return 1.0;
+    }
+    let cache_key = format!("exchange_rate:{}", currency);
+    if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+        if let Ok(rate_str) = conn.get::<_, String>(&cache_key).await {
+            if let Ok(rate) = rate_str.parse::<f64>() {
+                return rate;
+            }
+        }
+    }
+    1.0
+}
+
+fn apply_localization(product: &mut crate::models::Product, rate: f64, currency: &str) {
+    let price_cents = (product.price * 100.0).round() as i64;
+    let rate_scaled = (rate * 10_000.0).round() as i64;
+    let localized_cents = (price_cents * rate_scaled) / 10_000;
+    product.localized_price = Some(localized_cents as f64 / 100.0);
+    product.currency = Some(currency.to_string());
+}
+
 /// Creates a product and emits best-effort integration events.
 #[utoipa::path(
     post,
@@ -37,7 +63,7 @@ pub async fn create_product(
     tenant.apply_rls(&mut *tx).await.unwrap();
 
     match repo.create_product(&mut tx, &req).await {
-        Ok(product) => {
+        Ok(mut product) => {
             tx.commit().await.unwrap();
             let event = ProductEvent {
                 tenant_id: tenant.tenant_id,
@@ -63,6 +89,10 @@ pub async fn create_product(
             if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
                 let _: redis::RedisResult<()> = conn.del(&cache_key).await;
             }
+
+            let currency = tenant.currency.as_deref().unwrap_or("USD");
+            let rate = get_exchange_rate(&redis_client, currency).await;
+            apply_localization(&mut product, rate, currency);
 
             HttpResponse::Created().json(product)
         }
@@ -108,8 +138,13 @@ pub async fn get_products_for_supplier(
     tenant.apply_rls(&mut *tx).await.unwrap();
 
     match repo.get_by_supplier(&mut tx, supplier_id).await {
-        Ok(items) => {
-            for item in &items {
+        Ok(mut items) => {
+            let currency = tenant.currency.as_deref().unwrap_or("USD");
+            let rate = get_exchange_rate(&redis_client, currency).await;
+
+            for item in &mut items {
+                apply_localization(item, rate, currency);
+                
                 let event = ProductEvent {
                     tenant_id: tenant.tenant_id,
                     event_type: "product.viewed".to_string(),
@@ -162,6 +197,7 @@ pub async fn get_single_product(
     tenant: web::ReqData<TenantContext>,
     db_router: web::Data<DynamicPoolRouter>,
     repo: web::Data<ProductRepo>,
+    redis_client: web::Data<redis::Client>,
     path: web::Path<(Uuid, Uuid)>,
 ) -> impl Responder {
     let (supplier_id, product_id) = path.into_inner();
@@ -170,8 +206,15 @@ pub async fn get_single_product(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    let mut conn_for_redis = redis_client.clone();
+    
     match repo.get_one(&mut tx, supplier_id, product_id).await {
-        Ok(p) => HttpResponse::Ok().json(p),
+        Ok(mut p) => {
+            let currency = tenant.currency.as_deref().unwrap_or("USD");
+            let rate = get_exchange_rate(&conn_for_redis, currency).await;
+            apply_localization(&mut p, rate, currency);
+            HttpResponse::Ok().json(p)
+        },
         Err(sqlx::Error::RowNotFound) => HttpResponse::NotFound().body("Not found"),
         Err(e) => {
             eprintln!("DB error: {:?}", e);
@@ -222,7 +265,7 @@ pub async fn update_product(
         .update_product(&mut tx, supplier_id, product_id, &update_data)
         .await
     {
-        Ok(p) => {
+        Ok(mut p) => {
             tx.commit().await.unwrap();
             let event = ProductEvent {
                 tenant_id: tenant.tenant_id,
@@ -246,6 +289,10 @@ pub async fn update_product(
             if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
                 let _: redis::RedisResult<()> = conn.del(&cache_key).await;
             }
+
+            let currency = tenant.currency.as_deref().unwrap_or("USD");
+            let rate = get_exchange_rate(&redis_client, currency).await;
+            apply_localization(&mut p, rate, currency);
 
             HttpResponse::Ok().json(p)
         }
@@ -350,6 +397,7 @@ pub async fn search_products(
     tenant: web::ReqData<TenantContext>,
     db_router: web::Data<DynamicPoolRouter>,
     repo: web::Data<ProductRepo>,
+    redis_pub: web::Data<RedisPublisher>,
     query: web::Query<HashMap<String, String>>,
 ) -> impl Responder {
     let category = query.get("category").cloned();
@@ -408,7 +456,7 @@ pub async fn search_products(
     match repo
         .search_products(
             &mut tx,
-            category,
+            category.clone(),
             min_price,
             max_price,
             product_id,
@@ -418,7 +466,20 @@ pub async fn search_products(
         )
         .await
     {
-        Ok(rows) => HttpResponse::Ok().json(rows),
+        Ok(rows) => {
+            // Advanced Analytics: Emit a search event with query details
+            let event = ProductEvent {
+                tenant_id: tenant.tenant_id,
+                event_type: "product.searched".to_string(),
+                category,
+                product_id: product_id.unwrap_or_default(),
+                supplier_id: supplier_id.unwrap_or_default(),
+                ..Default::default()
+            };
+            redis_pub.publish_async("product.searched", event);
+
+            HttpResponse::Ok().json(rows)
+        },
         Err(e) => {
             eprintln!("Search DB error: {:?}", e);
             HttpResponse::InternalServerError().body("Search error")

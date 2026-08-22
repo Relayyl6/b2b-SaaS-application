@@ -9,6 +9,7 @@ mod redis_pub;
 
 mod protected;
 mod unprotected;
+mod wishlists;
 
 use crate::db::UserRepo;
 use actix_web::{App, HttpServer, web};
@@ -71,8 +72,7 @@ async fn main() -> std::io::Result<()> {
     let redis_client_inner = RedisClient::open(redis_url_str).expect("redis client");
     let redis_client = web::Data::new(redis_client_inner.clone());
 
-    let middleware = TenantAuthMiddleware::with_redis(redis_client_inner.clone())
-        .with_secret(jwt_secret.clone());
+    let middleware = TenantAuthMiddleware::with_redis(redis_client_inner.clone());
     tracing::info!("User Management Service listening on 0.0.0.0:{}", port);
 
     HttpServer::new(move || {
@@ -140,6 +140,7 @@ async fn main() -> std::io::Result<()> {
                 web::post().to(unprotected_handlers::verify_email),
             )
             .route("/metrics", web::get().to(metrics::metrics_handler))
+              .configure(wishlists::configure)
     })
     .bind(format!("0.0.0.0:{}", port))?
     .run()

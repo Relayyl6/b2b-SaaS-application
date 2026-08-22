@@ -14,6 +14,8 @@ pub struct Inventory {
     pub category: String,
     pub price: f64,
     pub quantity: i32,
+    pub is_dropship: bool,
+    pub sync_strategy: String,
     pub low_stock_threshold: i32,
     pub unit: String,
     pub available: bool,
@@ -29,6 +31,8 @@ pub struct UpdateStockRequest {
     pub price: Option<f64>,
     pub unit: Option<String>,
     pub quantity: Option<i32>,
+    pub is_dropship: Option<bool>,
+    pub sync_strategy: Option<String>,
     pub quantity_change: Option<i32>,
     pub available: Option<bool>,
     pub low_stock_threshold: Option<i32>,
@@ -49,6 +53,7 @@ pub struct StockUpdateEvent {
     pub price: Option<f64>,
     pub unit: Option<String>,
     pub available: Option<bool>,
+    pub warehouse_location: Option<String>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -60,6 +65,8 @@ pub struct CreateInventoryRequest {
     pub description: serde_json::Value,
     pub price: f64,
     pub quantity: i32,
+    pub is_dropship: bool,
+    pub sync_strategy: String,
     pub low_stock_threshold: i32,
     pub unit: String,
 }
@@ -82,6 +89,8 @@ pub struct ProductEvent {
     // Order-related
     pub order_id: Option<Uuid>,
     pub quantity: Option<i32>,
+    pub is_dropship: Option<bool>,
+    pub sync_strategy: Option<String>,
     pub reservation_id: Option<Uuid>,
     pub order_timestamp: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
@@ -123,4 +132,22 @@ mod tests {
         assert_eq!(event.name, None);
         assert_eq!(event.quantity_change, None);
     }
+}
+
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct SupplierInventorySyncItem {
+    pub product_id: Uuid,
+    pub quantity: i32,
+    pub sku: String,
+    pub price: i64,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct SupplierInventorySyncEvent {
+    pub tenant_id: Uuid,
+    pub supplier_id: Uuid,
+    pub full_sync: bool,
+    pub sync_type: String,
+    pub items: Vec<SupplierInventorySyncItem>,
 }

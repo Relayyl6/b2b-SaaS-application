@@ -1,6 +1,6 @@
 use crate::models::Event;
 use dotenvy::dotenv;
-use lapin::{BasicProperties, Connection, ConnectionProperties, options::*, types::FieldTable};
+use lapin::{options::*, types::FieldTable, BasicProperties, Connection, ConnectionProperties};
 use std::env;
 use thiserror::Error;
 use tracing::info;

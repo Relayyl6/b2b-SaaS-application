@@ -1,0 +1,27 @@
+[package]
+name = "api-gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+actix-web.workspace = true
+tokio.workspace = true
+platform.workspace = true
+redis.workspace = true
+serde_json.workspace = true
+actix-cors = "0.7"
+env_logger = "0.10"
+sqlx = { workspace = true }
+jsonwebtoken = { workspace = true }
+reqwest = { workspace = true }
+analytics = { path = "../analytics" }
+inventory_service = { package = "inventory-service", path = "../inventory-management" }
+logistics = { path = "../logistics" }
+notifications = { path = "../notifications" }
+order-service = { path = "../order-service" }
+payments = { path = "../payments" }
+product-catalog = { path = "../product-catalog" }
+supplier-management = { path = "../supplier-management" }
+user-management = { path = "../user-management" }
+tenant-management = { path = "../tenant-management" }

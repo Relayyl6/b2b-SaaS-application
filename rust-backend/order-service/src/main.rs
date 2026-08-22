@@ -2,6 +2,9 @@ use actix_web::{web, App, HttpServer};
 
 mod db;
 mod models;
+pub mod returns;
+pub mod tax;
+pub mod pricing;
 mod redis_pub;
 mod redis_sub;
 mod routes;
@@ -31,6 +34,9 @@ use utoipa_swagger_ui::SwaggerUi;
         routes::get_order,
         routes::update_status,
         routes::delete_order,
+        returns::create_return,
+        tax::calculate_tax,
+        pricing::calculate_pricing,
     ),
     components(
         schemas(
@@ -39,7 +45,16 @@ use utoipa_swagger_ui::SwaggerUi;
             models::CreateOrderRequest,
             models::UpdateOrderStatus,
             models::OrderStatus,
-            models::OrderEvent
+            models::OrderEvent,
+            returns::CreateRmaRequest,
+            returns::RmaResponse,
+            returns::RmaItem,
+            tax::CalculateTaxRequest,
+            tax::TaxResponse,
+            tax::TaxRate,
+            pricing::PricingRequest,
+            pricing::PricingResponse,
+            pricing::CartItem
         )
     ),
     tags(
@@ -119,10 +134,14 @@ async fn main() -> std::io::Result<()> {
                     .service(routes::get_order)
                     .service(routes::update_status)
                     .service(routes::delete_order)
+                    .configure(returns::configure)
+                    .configure(tax::configure)
+                    .configure(pricing::configure)
             )
     })
     .bind(format!("0.0.0.0:{}", port))?
     .run()
     .await
-}
 
+
+}

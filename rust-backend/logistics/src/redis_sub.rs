@@ -121,12 +121,27 @@ async fn handle_event(
                 Err(e) => return Err(Box::new(e)),
             }
 
+            let mut final_supplier_id = event.supplier_id;
+            
+            // Smart Order Routing: find optimal warehouse
+            if let Ok(Some(optimal_id)) = crate::router::find_optimal_warehouse(
+                &mut *tx,
+                tenant_id,
+                order_id,
+                user_id,
+                event.product_id,
+            )
+            .await
+            {
+                final_supplier_id = optimal_id;
+            }
+
             let req = CreateShipmentRequest {
                 order_id,
                 user_id,
-                supplier_id: event.supplier_id,
+                supplier_id: final_supplier_id,
                 product_id: event.product_id,
-                notes: Some("Created after payment finalization".to_string()),
+                notes: Some("Created after payment finalization (Smart Routed)".to_string()),
             };
             let shipment = repo.create_shipment(&mut *tx, tenant_id, &req).await?;
             tx.commit().await?;
@@ -152,7 +167,7 @@ async fn handle_event(
             let Some(order_id) = event.order_id else {
                 return Ok(());
             };
-            let shipment = match repo.cancel_by_order_id(&mut *tx, order_id).await {
+            let shipment = match repo.cancel_by_order_id(&mut *tx, tenant_id, order_id).await {
                 Ok(shipment) => shipment,
                 Err(sqlx::Error::RowNotFound) => return Ok(()),
                 Err(e) => return Err(Box::new(e)),

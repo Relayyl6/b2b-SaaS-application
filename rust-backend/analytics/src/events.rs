@@ -29,6 +29,9 @@ impl AnalyticsEvent {
         if self.event_type.starts_with("user.") {
             return self.user_id.unwrap_or_else(Uuid::new_v4);
         }
+        if self.event_type.starts_with("supplier.") {
+            return self.supplier_id.unwrap_or_else(Uuid::new_v4);
+        }
         if self.event_type.starts_with("inventory.") {
             return self.supplier_id.unwrap_or_else(Uuid::new_v4);
         }
@@ -71,6 +74,8 @@ pub async fn metric_table_map() -> HashMap<&'static str, &'static str> {
     m.insert("delivery", "analytics.delivery_performance_daily");
     m.insert("payments", "analytics.payments_daily");
     m.insert("notifications", "analytics.notifications_daily");
+    m.insert("webhook_reliability", "analytics.supplier_webhooks_daily");
+    m.insert("disputes", "analytics.supplier_disputes_daily");
     m.insert("top_products_7d", "analytics.top_products_7d");
     m
 }
@@ -86,6 +91,8 @@ pub fn allowed_group_by(metric: &str) -> &'static [&'static str] {
         "delivery" => &["carrier", "day"],
         "payments" => &["payment_method", "day"],
         "notifications" => &["channel", "day"],
+        "webhook_reliability" => &["status", "day"],
+        "disputes" => &["reason", "day"],
         _ => &["day"],
     }
 }
@@ -162,15 +169,24 @@ mod tests {
 
     #[test]
     fn test_allowed_group_by() {
-        assert_eq!(allowed_group_by("signups"), &["signup_source", "signup_platform", "country", "day"]);
+        assert_eq!(
+            allowed_group_by("signups"),
+            &["signup_source", "signup_platform", "country", "day"]
+        );
         assert_eq!(allowed_group_by("unknown_metric"), &["day"]);
     }
 
     #[test]
     fn test_parse_window_to_interval() {
         assert_eq!(parse_window_to_interval("30d"), Some("30 days".to_string()));
-        assert_eq!(parse_window_to_interval("12h"), Some("12 hours".to_string()));
-        assert_eq!(parse_window_to_interval("6mo"), Some("6 months".to_string()));
+        assert_eq!(
+            parse_window_to_interval("12h"),
+            Some("12 hours".to_string())
+        );
+        assert_eq!(
+            parse_window_to_interval("6mo"),
+            Some("6 months".to_string())
+        );
         assert_eq!(parse_window_to_interval("invalid"), None);
     }
 }

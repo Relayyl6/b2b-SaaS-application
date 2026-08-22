@@ -50,3 +50,6 @@ postgres_data/
 timescale_data/
 redis_data/
 rabbitmq_data/
+# Node modules
+node_modules/
+**/node_modules/

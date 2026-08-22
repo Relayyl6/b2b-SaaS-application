@@ -1,0 +1,3 @@
+ALTER TABLE inventory 
+ADD COLUMN is_dropship BOOLEAN NOT NULL DEFAULT FALSE,
+ADD COLUMN sync_strategy VARCHAR(50) NOT NULL DEFAULT 'real-time';

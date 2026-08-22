@@ -38,15 +38,35 @@ pub async fn sign_up_user(
         }));
     }
 
-    let tenant_id = req
-        .headers()
-        .get("X-Tenant-Id")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .or(payload.tenant_id)
-        .unwrap_or_else(|| Uuid::new_v5(&Uuid::NAMESPACE_OID, payload.email.as_bytes()));
+    // Context-Aware Signup Logic
+    let mut tenant_id = Uuid::new_v4(); // default to new tenant
+    let mut role = crate::models::UserRole::Admin; // default to Admin of their new tenant
 
-    match repo.sign_up(&payload, tenant_id).await {
+    if let Some(invite_token) = &payload.invite_token {
+        if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+            let redis_key = format!("invite:{}", invite_token);
+            let invite_json: Option<String> = redis::cmd("GET").arg(&redis_key).query_async(&mut conn).await.unwrap_or(None);
+            
+            if let Some(json_str) = invite_json {
+                if let Ok(invite) = serde_json::from_str::<crate::models::InvitePayload>(&json_str) {
+                    if invite.email == payload.email {
+                        // Success! They are joining an existing tenant.
+                        tenant_id = invite.tenant_id;
+                        role = invite.role;
+                        
+                        // Consume the invite
+                        let _: Result<(), _> = redis::cmd("DEL").arg(&redis_key).query_async(&mut conn).await;
+                    } else {
+                        return HttpResponse::BadRequest().json(serde_json::json!({"message": "Invite token does not match email"}));
+                    }
+                }
+            } else {
+                return HttpResponse::BadRequest().json(serde_json::json!({"message": "Invalid or expired invite token"}));
+            }
+        }
+    }
+
+    match repo.sign_up(&payload, tenant_id, role).await {
         Ok((user, (access_token, refresh_token))) => {
             #[derive(serde::Serialize)]
             struct UserCreatedEvent {

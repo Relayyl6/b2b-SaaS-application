@@ -29,15 +29,57 @@ pub struct ProductDeletedEvent {
 pub async fn get_inventory(
     tenant: web::ReqData<platform::tenant::TenantContext>,
     db_router: web::Data<platform::db_router::DynamicPoolRouter>,
+    redis_pub: web::Data<RedisPublisher>,
+    redis_client: web::Data<redis::Client>,
     path: web::Path<Uuid>,
 ) -> impl Responder {
     let supplier_id = path.into_inner();
+    let cache_key = format!("inventory:supplier:{}", supplier_id);
+
+    // Advanced Logic: Redis Caching
+    if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+        if let Ok(cached_json) = conn.get::<_, String>(&cache_key).await {
+            if let Ok(items) = serde_json::from_str::<Vec<crate::models::Inventory>>(&cached_json) {
+                return HttpResponse::Ok().json(items);
+            }
+        }
+    }
+
     let pool = db_router.get_pool(&tenant).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
     match InventoryRepo::get_by_supplier(&mut *tx, supplier_id).await {
-        Ok(items) => HttpResponse::Ok().json(items),
+        Ok(items) => {
+            // Emit viewed events
+            for item in &items {
+                let event = StockUpdateEvent {
+                    tenant_id: tenant.tenant_id,
+                    product_id: item.product_id,
+                    supplier_id: item.supplier_id,
+                    new_quantity: item.quantity,
+                    change: Some(0),
+                    low_stock: item.quantity <= item.low_stock_threshold,
+                    name: Some(item.name.clone()),
+                    description: Some(item.description.clone()),
+                    category: Some(item.category.clone()),
+                    price: Some(item.price),
+                    unit: Some(item.unit.clone()),
+                    available: Some(item.available),
+                    warehouse_location: None,
+                };
+                redis_pub.publish_async("inventory.viewed", event);
+            }
+
+            // Set cache
+            if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+                if let Ok(json_str) = serde_json::to_string(&items) {
+                    let _: redis::RedisResult<()> = conn.set_ex(&cache_key, json_str, 3600).await;
+                }
+            }
+
+            HttpResponse::Ok().json(items)
+        }
         Err(e) => {
             eprintln!("DB ERROR: {:?}", e);
             HttpResponse::InternalServerError().body(format!("DB error: {:?}", e))
@@ -58,6 +100,8 @@ pub async fn get_inventory(
 pub async fn create_inventory(
     tenant: web::ReqData<platform::tenant::TenantContext>,
     db_router: web::Data<platform::db_router::DynamicPoolRouter>,
+    redis_pub: web::Data<RedisPublisher>,
+    redis_client: web::Data<redis::Client>,
     req: web::Json<CreateInventoryRequest>,
 ) -> impl Responder {
     let pool = db_router.get_pool(&tenant).await.unwrap();
@@ -67,6 +111,35 @@ pub async fn create_inventory(
     match InventoryRepo::create_inventory_item(&mut *tx, &req).await {
         Ok(item) => {
             tx.commit().await.unwrap();
+            
+            // Advanced Logic: Emit domain event for creation
+            let event = StockUpdateEvent {
+                tenant_id: tenant.tenant_id,
+                product_id: item.product_id,
+                supplier_id: item.supplier_id,
+                new_quantity: item.quantity,
+                change: Some(item.quantity), // Initial stock is the change
+                low_stock: item.quantity <= item.low_stock_threshold,
+                name: Some(item.name.clone()),
+                description: Some(item.description.clone()),
+                category: Some(item.category.clone()),
+                price: Some(item.price),
+                unit: Some(item.unit.clone()),
+                available: Some(item.available),
+                warehouse_location: Some("Main Warehouse".to_string()),
+            };
+
+            redis_pub.publish_async("inventory.created", event.clone());
+            if event.low_stock {
+                redis_pub.publish_async("inventory.lowstock", event);
+            }
+
+            // Invalidate cache
+            if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+                let cache_key = format!("inventory:supplier:{}", item.supplier_id);
+                let _: Result<(), _> = conn.del(cache_key).await;
+            }
+
             HttpResponse::Created().json(item)
         }
         Err(err) => {
@@ -161,6 +234,7 @@ pub async fn update_stock(
                 price: Some(inventory.price),
                 unit: Some(inventory.unit.clone()),
                 available: Some(inventory.available),
+                warehouse_location: Some("Main Warehouse".to_string()),
             };
 
             // Publish to Redis channels

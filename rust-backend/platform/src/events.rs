@@ -38,6 +38,11 @@ impl<T: Serialize> EventEnvelope<T> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event_type", content = "data")]
 pub enum DomainEvent {
+    // Phase 1 Additions
+    ProductSearched { query: String, results_count: i32 },
+    ProductReviewed { review_id: Uuid, product_id: Uuid },
+    IntegrationConnected { integration_id: Uuid, provider: String },
+    AuditEntryCreated { audit_id: Uuid, action: String },
     OrderCreated { order_id: Uuid, amount: f64 },
     PaymentSucceeded { payment_id: Uuid, order_id: Uuid },
     ProductCreated { product_id: Uuid },

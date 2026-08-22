@@ -9,6 +9,8 @@ use platform::{metrics, observability};
 
 mod auth;
 mod models;
+pub mod integrations;
+pub mod audit;
 mod handlers;
 mod routes;
 mod db;
@@ -21,12 +23,40 @@ use models::*;
 #[openapi(
     paths(
         handlers::create_tenant,
-        handlers::generate_api_key_handler,
-        handlers::health,
-        handlers::metrics_api_doc
+        handlers::get_tenant,
+        handlers::list_tenants,
+        handlers::update_tenant,
+        handlers::delete_tenant,
+        handlers::list_api_keys,
+        handlers::generate_api_key,
+        handlers::revoke_api_key,
+        handlers::health
     ),
     components(
-        schemas(HealthResponse, CreateTenantRequest, TenantResponse, GenerateKeyRequest, GenerateKeyResponse)
+        schemas(
+            Tenant,
+            TenantConfig,
+            PaymentConfig,
+            FeatureFlags,
+            ApiKey,
+            ApiKeyResponse,
+            CreateTenantRequest,
+            UpdateTenantRequest,
+            GenerateKeyRequest,
+            GenerateKeyResponse,
+            TenantResponse,
+            ListTenantsResponse,
+            ListApiKeysResponse,
+            HealthResponse
+        )
+    ),
+    tags(
+        (name = "tenant-management", description = "Tenant Management API")
+    ),
+    info(
+        title = "Tenant Management API",
+        version = "1.0.0",
+        description = "Multi-tenant isolation and API key management for the B2B CaaS platform"
     )
 )]
 pub struct ApiDoc;
@@ -37,20 +67,19 @@ async fn main() -> std::io::Result<()> {
     observability::init_observability("tenant-management");
     metrics::init_metrics("tenant-management");
 
-    let db_url = env::var("CONTROL_PLANE_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://control_user:commerce_secret@localhost:5433/commerce_control".to_string());
+    let db_url = env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://postgres:commerce_secret@127.0.0.1:5432/commerce_db".to_string());
     
-    let pool = PgPool::connect(&db_url).await.expect("Failed to connect to control plane DB");
-
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("Failed to run migrations");
+    let pool = PgPool::connect(&db_url).await.expect("Failed to connect to DB");
 
     let port = env::var("TENANT_MANAGEMENT_PORT")
-        .unwrap_or_else(|_| "3000".to_string());
+        .unwrap_or_else(|_| "3004".to_string());
 
     tracing::info!("Tenant Management Service listening on 0.0.0.0:{}", port);
+
+    let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/".to_string());
+    let stream_publisher = platform::streams::StreamPublisher::new(&redis_url).unwrap_or_else(|_| platform::streams::StreamPublisher::noop());
+    let repo = web::Data::new(db::TenantRepo::new());
 
     HttpServer::new(move || {
         App::new()
@@ -59,6 +88,10 @@ async fn main() -> std::io::Result<()> {
                     .url("/api-docs/openapi.json", ApiDoc::openapi())
             )
             .app_data(web::Data::new(pool.clone()))
+            .app_data(repo.clone())
+            .app_data(web::Data::new(stream_publisher.clone()))
+            .configure(integrations::configure)
+            .configure(audit::configure)
             .route("/health", web::get().to(handlers::health))
             .route("/metrics", web::get().to(metrics::metrics_handler))
             .configure(routes::configure)

@@ -26,7 +26,84 @@ const EVENTS: &[&str] = &[
     "logistics.shipment_created",
     "logistics.shipment_updated",
     "logistics.shipment_cancelled",
+    "payment.success", // Added for Saga
 ];
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct OrderSaga {
+    pub id: uuid::Uuid,
+    pub order_id: uuid::Uuid,
+    pub payment_status: String,
+    pub inventory_status: String,
+    pub status: String,
+}
+
+pub async fn start_saga(
+    pool: &PgPool,
+    order_id: uuid::Uuid,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    sqlx::query(
+        "INSERT INTO order_sagas (order_id, payment_status, inventory_status, status) VALUES ($1, 'pending', 'pending', 'running') ON CONFLICT (order_id) DO NOTHING",
+    )
+    .bind(order_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn update_saga_state(
+    pool: &PgPool,
+    redis_pub: &RedisPublisher,
+    order_id: uuid::Uuid,
+    payment_status_update: Option<&str>,
+    inventory_status_update: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut tx = pool.begin().await?;
+    let saga_opt = sqlx::query_as::<_, OrderSaga>(
+        "SELECT id, order_id, payment_status, inventory_status, status FROM order_sagas WHERE order_id = $1 FOR UPDATE"
+    )
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let mut saga = match saga_opt {
+        Some(s) => s,
+        None => return Ok(()),
+    };
+
+    if let Some(p) = payment_status_update { saga.payment_status = p.to_string(); }
+    if let Some(i) = inventory_status_update { saga.inventory_status = i.to_string(); }
+
+    if saga.status == "running" {
+        if saga.payment_status == "success" && saga.inventory_status == "rejected" {
+            saga.status = "compensating".to_string();
+            // Compensation Transaction!
+            crate::db::update_order_status_db(pool, order_id, OrderStatus::Failed, None, None, None).await?;
+            let fail_evt = OrderEvent { event_type: "order.failed".to_string(), order_id: Some(order_id), ..Default::default() };
+            redis_pub.publish_async("order.failed", fail_evt.clone());
+            let refund_cmd = OrderEvent { event_type: "payment.refund_command".to_string(), order_id: Some(order_id), ..Default::default() };
+            redis_pub.publish_async("payment.refund_command", refund_cmd);
+        } else if saga.payment_status == "success" && saga.inventory_status == "reserved" {
+            saga.status = "completed".to_string();
+            crate::db::update_order_status_db(pool, order_id, OrderStatus::Confirmed, None, None, None).await?;
+            let conf_evt = OrderEvent { event_type: "order.confirmed".to_string(), order_id: Some(order_id), ..Default::default() };
+            redis_pub.publish_async("order.confirmed", conf_evt);
+        }
+    }
+
+    sqlx::query(
+        "UPDATE order_sagas SET payment_status = $1, inventory_status = $2, status = $3, updated_at = NOW() WHERE id = $4"
+    )
+    .bind(&saga.payment_status)
+    .bind(&saga.inventory_status)
+    .bind(&saga.status)
+    .bind(saga.id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(())
+}
 
 pub async fn listen_to_redis_events(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL must be set in environment")?;
@@ -102,11 +179,27 @@ async fn handle_event(
     };
 
     match event_type {
-        "inventory.rejected" => update_order_failed_event(pool, redis_pub, event).await,
+        "payment.success" => {
+            if let Some(order_id) = event.order_id {
+                update_saga_state(pool, redis_pub, order_id, Some("success"), None).await?;
+            }
+            Ok(())
+        }
+        "inventory.rejected" => {
+            if let Some(order_id) = event.order_id {
+                update_saga_state(pool, redis_pub, order_id, None, Some("rejected")).await?;
+            }
+            Ok(())
+        }
         "inventory.reservation_expired" | "inventory.expired" | "inventory.released" => {
             update_order_cancelled_event(pool, redis_pub, event).await
         }
-        "inventory.reserved" => update_order_confirmed_event(pool, redis_pub, event).await,
+        "inventory.reserved" => {
+            if let Some(order_id) = event.order_id {
+                update_saga_state(pool, redis_pub, order_id, None, Some("reserved")).await?;
+            }
+            Ok(())
+        }
         "inventory.finalized" => update_order_shipped_event(pool, redis_pub, event).await,
         "order.delivered" => update_order_delivered_event(pool, redis_pub, event).await,
         _ => Ok(()),

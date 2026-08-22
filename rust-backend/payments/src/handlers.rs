@@ -310,14 +310,54 @@ pub async fn transfer_payment_endpoint(
     let platform_fee = (amount_cents as f64 * 0.05) as i64;
     let payout_amount = amount_cents - platform_fee;
 
-    // Mock supplier stripe account id
-    let stripe_account_id = format!("acct_mock_{}", intent.supplier_id);
+    let supplier_service_url = std::env::var("SUPPLIER_SERVICE_URL").unwrap_or_else(|_| "http://supplier-management:8080".to_string());
+    let reqwest_client = reqwest::Client::new();
+    let supplier_resp = reqwest_client
+        .get(&format!("{}/suppliers/{}", supplier_service_url, intent.supplier_id))
+        .send()
+        .await;
+    
+    let stripe_account_id = match supplier_resp {
+        Ok(resp) if resp.status().is_success() => {
+            let json: serde_json::Value = resp.json().await.unwrap_or_default();
+            json["stripe_account_id"].as_str().unwrap_or("").to_string()
+        }
+        _ => {
+            return HttpResponse::InternalServerError().body("Failed to retrieve supplier stripe account ID");
+        }
+    };
+    if stripe_account_id.is_empty() {
+        return HttpResponse::BadRequest().body("Supplier has no configured Stripe account");
+    }
 
     match stripe_client.transfer_to_supplier(payout_amount, &intent.currency, &stripe_account_id, Some(&id.to_string())).await {
-        Ok(tr_id) => HttpResponse::Ok().json(serde_json::json!({
-            "transfer_id": tr_id,
-            "payout_amount_cents": payout_amount
-        })),
+        Ok(tr_id) => {
+            // Write a double-entry ledger record
+            let res = sqlx::query(
+                "INSERT INTO payment_ledger (tenant_id, payment_intent_id, account, amount, currency, entry_type) VALUES ($1, $2, $3, $4, $5, 'debit'), ($1, $2, $6, $4, $5, 'credit')"
+            )
+            .bind(tenant.tenant_id)
+            .bind(intent.id)
+            .bind("platform")
+            .bind(payout_amount)
+            .bind(&intent.currency)
+            .bind(intent.supplier_id.to_string())
+            .execute(&mut *tx)
+            .await;
+
+            if let Err(e) = res {
+                return HttpResponse::InternalServerError().body(format!("Failed to record ledger: {e}"));
+            }
+
+            if let Err(e) = tx.commit().await {
+                return HttpResponse::InternalServerError().body(format!("Failed to commit transaction: {e}"));
+            }
+
+            HttpResponse::Ok().json(serde_json::json!({
+                "transfer_id": tr_id,
+                "payout_amount_cents": payout_amount
+            }))
+        },
         Err(e) => HttpResponse::InternalServerError().body(format!("Stripe error: {e}")),
     }
 }

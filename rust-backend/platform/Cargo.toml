@@ -25,5 +25,7 @@ tracing-subscriber.workspace = true
 uuid = { workspace = true, features = ["v4", "v5", "serde"] }
 sqlx = { workspace = true, features = ["runtime-tokio-native-tls", "postgres", "uuid", "chrono"] }
 dotenvy.workspace = true
+actix-ws.workspace = true
+tokio-cron-scheduler.workspace = true
 
 

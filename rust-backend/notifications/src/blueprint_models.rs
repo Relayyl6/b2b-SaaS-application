@@ -3,964 +3,964 @@
 
 use serde::{Serialize, Deserialize};
 
-/* Blueprint API Payload 0:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/route
-  // Request
-  {
-    "event_type": "invoice.generated",
-    "channels": ["email", "sms"],
-    "payload": { "invoice_id": "inv_123" }
-  }
-  // Response
-  {
-    "id": "evt_987",
-    "status": "queued"
-  }
-*/
+//   // Request
+//   {
+//     "event_type": "invoice.generated",
+//     "channels": ["email", "sms"],
+//     "payload": { "invoice_id": "inv_123" }
+//   }
+//   // Response
+//   {
+//     "id": "evt_987",
+//     "status": "queued"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 1:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.route({ eventType: "invoice.generated", channels: ["email"] });
-*/
+//   const result = await client.notifications.route({ eventType: "invoice.generated", channels: ["email"] });
+// --- End Payload ---
 
-/* Blueprint API Payload 2:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/smart-send
-  // Request
-  {
-    "recipient_id": "usr_456",
-    "template_id": "tpl_001"
-  }
-  // Response
-  {
-    "id": "msg_111",
-    "scheduled_for": "2024-05-10T14:30:00Z"
-  }
-*/
+//   // Request
+//   {
+//     "recipient_id": "usr_456",
+//     "template_id": "tpl_001"
+//   }
+//   // Response
+//   {
+//     "id": "msg_111",
+//     "scheduled_for": "2024-05-10T14:30:00Z"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 3:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.smartSend({ recipientId: "usr_456", templateId: "tpl_001" });
-*/
+//   const result = await client.notifications.smartSend({ recipientId: "usr_456", templateId: "tpl_001" });
+// --- End Payload ---
 
-/* Blueprint API Payload 4:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/dispatch
-  // Request
-  {
-    "idempotency_key": "idem_abc123",
-    "message": "Payment failed"
-  }
-  // Response
-  {
-    "id": "msg_222",
-    "status": "processing"
-  }
-*/
+//   // Request
+//   {
+//     "idempotency_key": "idem_abc123",
+//     "message": "Payment failed"
+//   }
+//   // Response
+//   {
+//     "id": "msg_222",
+//     "status": "processing"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 5:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.dispatch({ idempotencyKey: "idem_abc", message: "Failed" });
-*/
+//   const result = await client.notifications.dispatch({ idempotencyKey: "idem_abc", message: "Failed" });
+// --- End Payload ---
 
-/* Blueprint API Payload 6:
+// --- Blueprint API Payload ---
 // POST /api/v1/websockets/broadcast
-  // Request
-  {
-    "topic": "tenant_123_inventory",
-    "payload": { "sku": "STEEL-01", "qty": 500 }
-  }
-  // Response
-  {
-    "id": "brd_999",
-    "clients_reached": 45
-  }
-*/
+//   // Request
+//   {
+//     "topic": "tenant_123_inventory",
+//     "payload": { "sku": "STEEL-01", "qty": 500 }
+//   }
+//   // Response
+//   {
+//     "id": "brd_999",
+//     "clients_reached": 45
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 7:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.websockets.broadcast({ topic: "inventory", payload: { sku: "A" } });
-*/
+//   const result = await client.websockets.broadcast({ topic: "inventory", payload: { sku: "A" } });
+// --- End Payload ---
 
-/* Blueprint API Payload 8:
+// --- Blueprint API Payload ---
 // GET /api/v1/notifications/limits
-  // Request
-  {}
-  // Response
-  {
-    "limit": 1000,
-    "remaining": 995,
-    "reset_in_seconds": 3600
-  }
-*/
+//   // Request
+//   {}
+//   // Response
+//   {
+//     "limit": 1000,
+//     "remaining": 995,
+//     "reset_in_seconds": 3600
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 9:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.getLimits();
-*/
+//   const result = await client.notifications.getLimits();
+// --- End Payload ---
 
-/* Blueprint API Payload 10:
+// --- Blueprint API Payload ---
 // POST /api/v1/emails/transactional
-  // Request
-  {
-    "to": "admin@b2b.com",
-    "subject": "Password Reset",
-    "priority": "high"
-  }
-  // Response
-  {
-    "id": "eml_555",
-    "status": "sent"
-  }
-*/
+//   // Request
+//   {
+//     "to": "admin@b2b.com",
+//     "subject": "Password Reset",
+//     "priority": "high"
+//   }
+//   // Response
+//   {
+//     "id": "eml_555",
+//     "status": "sent"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 11:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.emails.sendTransactional({ to: "admin@b2b.com", priority: "high" });
-*/
+//   const result = await client.emails.sendTransactional({ to: "admin@b2b.com", priority: "high" });
+// --- End Payload ---
 
-/* Blueprint API Payload 12:
+// --- Blueprint API Payload ---
 // POST /api/v1/templates/render
-  // Request
-  {
-    "template_id": "tpl_liquid_1",
-    "context": { "user_name": "Alice" }
-  }
-  // Response
-  {
-    "html": "<p>Hello Alice</p>"
-  }
-*/
+//   // Request
+//   {
+//     "template_id": "tpl_liquid_1",
+//     "context": { "user_name": "Alice" }
+//   }
+//   // Response
+//   {
+//     "html": "<p>Hello Alice</p>"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 13:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.templates.render({ templateId: "tpl_1", context: { name: "Alice" } });
-*/
+//   const result = await client.templates.render({ templateId: "tpl_1", context: { name: "Alice" } });
+// --- End Payload ---
 
-/* Blueprint API Payload 14:
+// --- Blueprint API Payload ---
 // POST /api/v1/emails/verify
-  // Request
-  { "email": "procurement@dead-domain.com" }
-  // Response
-  { "is_safe": false, "reason": "mx_unreachable" }
-*/
+//   // Request
+//   { "email": "procurement@dead-domain.com" }
+//   // Response
+//   { "is_safe": false, "reason": "mx_unreachable" }
+// --- End Payload ---
 
-/* Blueprint API Payload 15:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.emails.verifyReputation({ email: "test@domain.com" });
-*/
+//   const result = await client.emails.verifyReputation({ email: "test@domain.com" });
+// --- End Payload ---
 
-/* Blueprint API Payload 16:
+// --- Blueprint API Payload ---
 // PUT /api/v1/notifications/msg_123/read
-  // Request
-  { "region": "eu-central-1" }
-  // Response
-  { "status": "synced" }
-*/
+//   // Request
+//   { "region": "eu-central-1" }
+//   // Response
+//   { "status": "synced" }
+// --- End Payload ---
 
-/* Blueprint API Payload 17:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.markRead({ id: "msg_123", region: "eu" });
-*/
+//   const result = await client.notifications.markRead({ id: "msg_123", region: "eu" });
+// --- End Payload ---
 
-/* Blueprint API Payload 18:
+// --- Blueprint API Payload ---
 // POST /api/v1/webhooks/trigger
-  // Request
-  {
-    "endpoint_id": "whk_777",
-    "payload": { "order": "123" }
-  }
-  // Response
-  { "status": "dispatched" }
-*/
+//   // Request
+//   {
+//     "endpoint_id": "whk_777",
+//     "payload": { "order": "123" }
+//   }
+//   // Response
+//   { "status": "dispatched" }
+// --- End Payload ---
 
-/* Blueprint API Payload 19:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const isValid = client.webhooks.verifySignature(rawBody, signature, secret);
-*/
+//   const isValid = client.webhooks.verifySignature(rawBody, signature, secret);
+// --- End Payload ---
 
-/* Blueprint API Payload 20:
+// --- Blueprint API Payload ---
 // POST /api/v1/push/silent-sync
-  // Request
-  {
-    "device_token": "token_abc",
-    "sync_type": "catalog_update"
-  }
-  // Response
-  { "status": "sent" }
-*/
+//   // Request
+//   {
+//     "device_token": "token_abc",
+//     "sync_type": "catalog_update"
+//   }
+//   // Response
+//   { "status": "sent" }
+// --- End Payload ---
 
-/* Blueprint API Payload 21:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.push.sendSilent({ token: "abc", type: "catalog" });
-*/
+//   const result = await client.push.sendSilent({ token: "abc", type: "catalog" });
+// --- End Payload ---
 
-/* Blueprint API Payload 22:
+// --- Blueprint API Payload ---
 // POST /api/v1/workflows/approve
-  // Request
-  {
-    "workflow_id": "wf_444",
-    "step_id": "step_2",
-    "action": "approve"
-  }
-  // Response
-  { "next_step": "vp_approval", "status": "pending" }
-*/
+//   // Request
+//   {
+//     "workflow_id": "wf_444",
+//     "step_id": "step_2",
+//     "action": "approve"
+//   }
+//   // Response
+//   { "next_step": "vp_approval", "status": "pending" }
+// --- End Payload ---
 
-/* Blueprint API Payload 23:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.workflows.submitApproval({ workflowId: "wf_1", action: "approve" });
-*/
+//   const result = await client.workflows.submitApproval({ workflowId: "wf_1", action: "approve" });
+// --- End Payload ---
 
-/* Blueprint API Payload 24:
+// --- Blueprint API Payload ---
 // POST /api/v1/alerts/inventory-restock
-  // Request
-  { "sku": "WIDGET-X", "quantity_added": 5000 }
-  // Response
-  { "batches_scheduled": 50 }
-*/
+//   // Request
+//   { "sku": "WIDGET-X", "quantity_added": 5000 }
+//   // Response
+//   { "batches_scheduled": 50 }
+// --- End Payload ---
 
-/* Blueprint API Payload 25:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.alerts.triggerRestock({ sku: "X", quantity: 5000 });
-*/
+//   const result = await client.alerts.triggerRestock({ sku: "X", quantity: 5000 });
+// --- End Payload ---
 
-/* Blueprint API Payload 26:
+// --- Blueprint API Payload ---
 // POST /api/v1/vendors/sms-alert
-  // Request
-  {
-    "vendor_id": "vnd_888",
-    "order_id": "ord_999"
-  }
-  // Response
-  { "sms_sid": "SM12345", "status": "dispatched" }
-*/
+//   // Request
+//   {
+//     "vendor_id": "vnd_888",
+//     "order_id": "ord_999"
+//   }
+//   // Response
+//   { "sms_sid": "SM12345", "status": "dispatched" }
+// --- End Payload ---
 
-/* Blueprint API Payload 27:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.vendors.sendSms({ vendorId: "v1", orderId: "o1" });
-*/
+//   const result = await client.vendors.sendSms({ vendorId: "v1", orderId: "o1" });
+// --- End Payload ---
 
-/* Blueprint API Payload 28:
+// --- Blueprint API Payload ---
 // GET /api/v1/audit/notifications
-  // Request
-  { "user_id": "usr_abc" }
-  // Response
-  { "logs": [{ "type": "email", "sent_at": "..." }] }
-*/
+//   // Request
+//   { "user_id": "usr_abc" }
+//   // Response
+//   { "logs": [{ "type": "email", "sent_at": "..." }] }
+// --- End Payload ---
 
-/* Blueprint API Payload 29:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const logs = await client.audit.getLogs({ userId: "usr_1" });
-*/
+//   const logs = await client.audit.getLogs({ userId: "usr_1" });
+// --- End Payload ---
 
-/* Blueprint API Payload 30:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/digest
-  // Request
-  { "user_id": "usr_99", "event": "comment", "data": "..." }
-  // Response
-  { "status": "buffered" }
-*/
+//   // Request
+//   { "user_id": "usr_99", "event": "comment", "data": "..." }
+//   // Response
+//   { "status": "buffered" }
+// --- End Payload ---
 
-/* Blueprint API Payload 31:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.sendDigestable({ userId: "u1", event: "comment" });
-*/
+//   const result = await client.notifications.sendDigestable({ userId: "u1", event: "comment" });
+// --- End Payload ---
 
-/* Blueprint API Payload 32:
+// --- Blueprint API Payload ---
 // PUT /api/v1/preferences/update
-  // Request
-  {
-    "invoice": ["email"],
-    "shipping": ["sms", "push"]
-  }
-  // Response
-  { "status": "updated" }
-*/
+//   // Request
+//   {
+//     "invoice": ["email"],
+//     "shipping": ["sms", "push"]
+//   }
+//   // Response
+//   { "status": "updated" }
+// --- End Payload ---
 
-/* Blueprint API Payload 33:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.preferences.update({ invoice: ["email"] });
-*/
+//   const result = await client.preferences.update({ invoice: ["email"] });
+// --- End Payload ---
 
-/* Blueprint API Payload 34:
+// --- Blueprint API Payload ---
 // GET /api/v1/notifications/in-app?cursor=base64_string
-  // Request
-  {}
-  // Response
-  {
-    "data": [{ "id": "123", "msg": "Hello" }],
-    "next_cursor": "base64_string"
-  }
-*/
+//   // Request
+//   {}
+//   // Response
+//   {
+//     "data": [{ "id": "123", "msg": "Hello" }],
+//     "next_cursor": "base64_string"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 35:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const feed = await client.notifications.getInAppFeed({ cursor: "abc" });
-*/
+//   const feed = await client.notifications.getInAppFeed({ cursor: "abc" });
+// --- End Payload ---
 
-/* Blueprint API Payload 36:
+// --- Blueprint API Payload ---
 // POST /api/v1/sequences/enroll
-  // Request
-  { "user_id": "u1", "sequence_id": "seq_tax_doc" }
-  // Response
-  { "status": "enrolled" }
-*/
+//   // Request
+//   { "user_id": "u1", "sequence_id": "seq_tax_doc" }
+//   // Response
+//   { "status": "enrolled" }
+// --- End Payload ---
 
-/* Blueprint API Payload 37:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.sequences.enroll({ userId: "u1", sequence: "tax" });
-*/
+//   const result = await client.sequences.enroll({ userId: "u1", sequence: "tax" });
+// --- End Payload ---
 
-/* Blueprint API Payload 38:
+// --- Blueprint API Payload ---
 // POST /api/v1/alerts/escalate
-  // Request
-  {
-    "user_id": "u1",
-    "message": "Server Rack Overheating"
-  }
-  // Response
-  { "status": "escalation_started" }
-*/
+//   // Request
+//   {
+//     "user_id": "u1",
+//     "message": "Server Rack Overheating"
+//   }
+//   // Response
+//   { "status": "escalation_started" }
+// --- End Payload ---
 
-/* Blueprint API Payload 39:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.alerts.triggerEscalation({ userId: "u1", message: "Urgent" });
-*/
+//   const result = await client.alerts.triggerEscalation({ userId: "u1", message: "Urgent" });
+// --- End Payload ---
 
-/* Blueprint API Payload 40:
+// --- Blueprint API Payload ---
 // GET /api/v1/notifications/msg_123/trace
-  // Request
-  {}
-  // Response
-  { "spans": ["queued", "rendered", "dispatched", "delivered"] }
-*/
+//   // Request
+//   {}
+//   // Response
+//   { "spans": ["queued", "rendered", "dispatched", "delivered"] }
+// --- End Payload ---
 
-/* Blueprint API Payload 41:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const trace = await client.notifications.getTrace({ messageId: "msg_123" });
-*/
+//   const trace = await client.notifications.getTrace({ messageId: "msg_123" });
+// --- End Payload ---
 
-/* Blueprint API Payload 42:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/attach
-  // Request
-  { "file_key": "invoices/inv_123.pdf", "expires_in": 3600 }
-  // Response
-  { "url": "https://s3.../inv_123.pdf?sig=..." }
-*/
+//   // Request
+//   { "file_key": "invoices/inv_123.pdf", "expires_in": 3600 }
+//   // Response
+//   { "url": "https://s3.../inv_123.pdf?sig=..." }
+// --- End Payload ---
 
-/* Blueprint API Payload 43:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const link = await client.notifications.generateAttachmentLink({ fileKey: "key.pdf" });
-*/
+//   const link = await client.notifications.generateAttachmentLink({ fileKey: "key.pdf" });
+// --- End Payload ---
 
-/* Blueprint API Payload 44:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/localize
-  // Request
-  { "key": "welcome_msg", "locale": "fr-CA" }
-  // Response
-  { "text": "Bienvenue" }
-*/
+//   // Request
+//   { "key": "welcome_msg", "locale": "fr-CA" }
+//   // Response
+//   { "text": "Bienvenue" }
+// --- End Payload ---
 
-/* Blueprint API Payload 45:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const text = await client.localization.translate({ key: "welcome", locale: "fr-CA" });
-*/
+//   const text = await client.localization.translate({ key: "welcome", locale: "fr-CA" });
+// --- End Payload ---
 
-/* Blueprint API Payload 46:
+// --- Blueprint API Payload ---
 // POST /api/v1/alerts/emergency-override
-  // Request
-  { "message": "System going down in 5 mins", "bypass_dnd": true }
-  // Response
-  { "status": "broadcasting" }
-*/
+//   // Request
+//   { "message": "System going down in 5 mins", "bypass_dnd": true }
+//   // Response
+//   { "status": "broadcasting" }
+// --- End Payload ---
 
-/* Blueprint API Payload 47:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.alerts.fireEmergency({ message: "Down", bypassDnd: true });
-*/
+//   const result = await client.alerts.fireEmergency({ message: "Down", bypassDnd: true });
+// --- End Payload ---
 
-/* Blueprint API Payload 48:
+// --- Blueprint API Payload ---
 // POST /api/v1/organizations/broadcast
-  // Request
-  { "org_id": "org_111", "message": "Policy Update" }
-  // Response
-  { "status": "processing", "estimated_reach": 5000 }
-*/
+//   // Request
+//   { "org_id": "org_111", "message": "Policy Update" }
+//   // Response
+//   { "status": "processing", "estimated_reach": 5000 }
+// --- End Payload ---
 
-/* Blueprint API Payload 49:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.organizations.broadcast({ orgId: "o1", message: "Update" });
-*/
+//   const result = await client.organizations.broadcast({ orgId: "o1", message: "Update" });
+// --- End Payload ---
 
-/* Blueprint API Payload 50:
+// --- Blueprint API Payload ---
 // POST /api/v1/integrations/slack/dispatch
-  // Request
-  { "target": "channel_123", "action": "approve_po" }
-  // Response
-  { "status": "sent" }
-*/
+//   // Request
+//   { "target": "channel_123", "action": "approve_po" }
+//   // Response
+//   { "status": "sent" }
+// --- End Payload ---
 
-/* Blueprint API Payload 51:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.integrations.sendSlackAction({ channel: "c1", action: "approve" });
-*/
+//   const result = await client.integrations.sendSlackAction({ channel: "c1", action: "approve" });
+// --- End Payload ---
 
-/* Blueprint API Payload 52:
+// --- Blueprint API Payload ---
 // POST /api/v1/push/web/subscribe
-  // Request
-  { "endpoint": "https://fcm...", "keys": { "p256dh": "...", "auth": "..." } }
-  // Response
-  { "status": "subscribed" }
-*/
+//   // Request
+//   { "endpoint": "https://fcm...", "keys": { "p256dh": "...", "auth": "..." } }
+//   // Response
+//   { "status": "subscribed" }
+// --- End Payload ---
 
-/* Blueprint API Payload 53:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.push.subscribeWeb({ endpoint: "url", keys: { ... } });
-*/
+//   const result = await client.push.subscribeWeb({ endpoint: "url", keys: { ... } });
+// --- End Payload ---
 
-/* Blueprint API Payload 54:
+// --- Blueprint API Payload ---
 // POST /api/v1/events/ingest
-  // Request
-  { "source": "erp", "event_type": "erp.shipped", "data": { "tracking": "123" } }
-  // Response
-  { "status": "accepted" }
-*/
+//   // Request
+//   { "source": "erp", "event_type": "erp.shipped", "data": { "tracking": "123" } }
+//   // Response
+//   { "status": "accepted" }
+// --- End Payload ---
 
-/* Blueprint API Payload 55:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.events.ingest({ source: "erp", type: "shipped", data: {} });
-*/
+//   const result = await client.events.ingest({ source: "erp", type: "shipped", data: {} });
+// --- End Payload ---
 
-/* Blueprint API Payload 56:
+// --- Blueprint API Payload ---
 // GET /api/v1/notifications/ab-test/stats
-  // Request
-  { "campaign_id": "camp_55" }
-  // Response
-  { "variant_a": { "clicks": 150 }, "variant_b": { "clicks": 200 } }
-*/
+//   // Request
+//   { "campaign_id": "camp_55" }
+//   // Response
+//   { "variant_a": { "clicks": 150 }, "variant_b": { "clicks": 200 } }
+// --- End Payload ---
 
-/* Blueprint API Payload 57:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const stats = await client.notifications.getAbTestStats({ campaignId: "c1" });
-*/
+//   const stats = await client.notifications.getAbTestStats({ campaignId: "c1" });
+// --- End Payload ---
 
-/* Blueprint API Payload 58:
+// --- Blueprint API Payload ---
 // GET /api/v1/firehose/status
-  // Request
-  { "tenant_id": "t1" }
-  // Response
-  // (Streams ndjson over HTTP or gRPC)
-*/
+//   // Request
+//   { "tenant_id": "t1" }
+//   // Response
+//   // (Streams ndjson over HTTP or gRPC)
+// --- End Payload ---
 
-/* Blueprint API Payload 59:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const stream = client.firehose.subscribeDeliveryStatus();
-  stream.on("data", (event) => console.log(event));
-*/
+//   const stream = client.firehose.subscribeDeliveryStatus();
+//   stream.on("data", (event) => console.log(event));
+// --- End Payload ---
 
-/* Blueprint API Payload 60:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/dispatch
-  // Request
-  {
-    "recipient_id": "usr_948",
-    "event_type": "order.shipped",
-    "payload": {"order_id": "ord_123"}
-  }
-  // Response
-  {
-    "dispatch_id": "dsp_777",
-    "status": "queued_for_routing"
-  }
-*/
+//   // Request
+//   {
+//     "recipient_id": "usr_948",
+//     "event_type": "order.shipped",
+//     "payload": {"order_id": "ord_123"}
+//   }
+//   // Response
+//   {
+//     "dispatch_id": "dsp_777",
+//     "status": "queued_for_routing"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 61:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.dispatch({ recipientId: "usr_948", eventType: "order.shipped", payload: {} });
-*/
+//   const result = await client.notifications.dispatch({ recipientId: "usr_948", eventType: "order.shipped", payload: {} });
+// --- End Payload ---
 
-/* Blueprint API Payload 62:
+// --- Blueprint API Payload ---
 // PUT /api/v1/notifications/preferences/fallback
-  // Request
-  {
-    "primary": "sms",
-    "fallback": "email",
-    "timeout_ms": 5000
-  }
-  // Response
-  {
-    "id": "pref_11",
-    "status": "updated"
-  }
-*/
+//   // Request
+//   {
+//     "primary": "sms",
+//     "fallback": "email",
+//     "timeout_ms": 5000
+//   }
+//   // Response
+//   {
+//     "id": "pref_11",
+//     "status": "updated"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 63:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.updateFallbackPrefs({ primary: "sms", fallback: "email", timeoutMs: 5000 });
-*/
+//   const result = await client.notifications.updateFallbackPrefs({ primary: "sms", fallback: "email", timeoutMs: 5000 });
+// --- End Payload ---
 
-/* Blueprint API Payload 64:
+// --- Blueprint API Payload ---
 // POST /api/v1/webhooks/subscriptions
-  // Request
-  {
-    "target_url": "https://erp.corp.com/wh",
-    "events": ["order.created", "inventory.updated"]
-  }
-  // Response
-  {
-    "id": "sub_99",
-    "secret": "whsec_xyz123"
-  }
-*/
+//   // Request
+//   {
+//     "target_url": "https://erp.corp.com/wh",
+//     "events": ["order.created", "inventory.updated"]
+//   }
+//   // Response
+//   {
+//     "id": "sub_99",
+//     "secret": "whsec_xyz123"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 65:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.webhooks.createSubscription({ targetUrl: "https://erp.corp.com/wh", events: ["order.created"] });
-*/
+//   const result = await client.webhooks.createSubscription({ targetUrl: "https://erp.corp.com/wh", events: ["order.created"] });
+// --- End Payload ---
 
-/* Blueprint API Payload 66:
+// --- Blueprint API Payload ---
 // GET /api/v1/notifications/anomalies
-  // Request
-  {}
-  // Response
-  {
-    "data": [
-      {"anomaly_id": "anm_1", "metric": "checkout_rate", "severity": "critical"}
-    ]
-  }
-*/
+//   // Request
+//   {}
+//   // Response
+//   {
+//     "data": [
+//       {"anomaly_id": "anm_1", "metric": "checkout_rate", "severity": "critical"}
+//     ]
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 67:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.listAnomalies();
-*/
+//   const result = await client.notifications.listAnomalies();
+// --- End Payload ---
 
-/* Blueprint API Payload 68:
+// --- Blueprint API Payload ---
 // PUT /api/v1/templates/order_confirmation
-  // Request
-  {
-    "subject": "Order {{ order.id }} Confirmed",
-    "body": "<h1>Thanks {{ user.name }}</h1>"
-  }
-  // Response
-  {
-    "id": "tpl_88",
-    "status": "compiled"
-  }
-*/
+//   // Request
+//   {
+//     "subject": "Order {{ order.id }} Confirmed",
+//     "body": "<h1>Thanks {{ user.name }}</h1>"
+//   }
+//   // Response
+//   {
+//     "id": "tpl_88",
+//     "status": "compiled"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 69:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.templates.update("order_confirmation", { subject: "...", body: "..." });
-*/
+//   const result = await client.templates.update("order_confirmation", { subject: "...", body: "..." });
+// --- End Payload ---
 
-/* Blueprint API Payload 70:
+// --- Blueprint API Payload ---
 // POST /api/v1/emails/send
-  // Request
-  {
-    "to": "buyer@corp.com",
-    "template_id": "tpl_88",
-    "attachments": [{"filename": "invoice.pdf", "url": "s3://..."}]
-  }
-  // Response
-  {
-    "message_id": "msg_aws_123",
-    "status": "sent"
-  }
-*/
+//   // Request
+//   {
+//     "to": "buyer@corp.com",
+//     "template_id": "tpl_88",
+//     "attachments": [{"filename": "invoice.pdf", "url": "s3://..."}]
+//   }
+//   // Response
+//   {
+//     "message_id": "msg_aws_123",
+//     "status": "sent"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 71:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.emails.send({ to: "buyer@corp.com", templateId: "tpl_88", attachments: [] });
-*/
+//   const result = await client.emails.send({ to: "buyer@corp.com", templateId: "tpl_88", attachments: [] });
+// --- End Payload ---
 
-/* Blueprint API Payload 72:
+// --- Blueprint API Payload ---
 // POST /api/v1/devices/register
-  // Request
-  {
-    "device_token": "token_abc",
-    "platform": "ios"
-  }
-  // Response
-  {
-    "id": "dev_1",
-    "status": "registered"
-  }
-*/
+//   // Request
+//   {
+//     "device_token": "token_abc",
+//     "platform": "ios"
+//   }
+//   // Response
+//   {
+//     "id": "dev_1",
+//     "status": "registered"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 73:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.devices.register({ deviceToken: "token_abc", platform: "ios" });
-*/
+//   const result = await client.devices.register({ deviceToken: "token_abc", platform: "ios" });
+// --- End Payload ---
 
-/* Blueprint API Payload 74:
+// --- Blueprint API Payload ---
 // POST /api/v1/sms/send
-  // Request
-  {
-    "phone": "+1234567890",
-    "message": "Your approval code is 12345"
-  }
-  // Response
-  {
-    "provider_id": "msg_999",
-    "status": "queued"
-  }
-*/
+//   // Request
+//   {
+//     "phone": "+1234567890",
+//     "message": "Your approval code is 12345"
+//   }
+//   // Response
+//   {
+//     "provider_id": "msg_999",
+//     "status": "queued"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 75:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.sms.send({ phone: "+1234567890", message: "Code: 12345" });
-*/
+//   const result = await client.sms.send({ phone: "+1234567890", message: "Code: 12345" });
+// --- End Payload ---
 
-/* Blueprint API Payload 76:
+// --- Blueprint API Payload ---
 // PUT /api/v1/tenant/limits
-  // Request
-  {
-    "email_per_second": 50,
-    "sms_per_second": 10
-  }
-  // Response
-  {
-    "status": "applied"
-  }
-*/
+//   // Request
+//   {
+//     "email_per_second": 50,
+//     "sms_per_second": 10
+//   }
+//   // Response
+//   {
+//     "status": "applied"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 77:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.tenants.updateLimits({ emailPerSecond: 50, smsPerSecond: 10 });
-*/
+//   const result = await client.tenants.updateLimits({ emailPerSecond: 50, smsPerSecond: 10 });
+// --- End Payload ---
 
-/* Blueprint API Payload 78:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const receipts = await client.notifications.getReceipts({ messageId: "msg_123" });
-*/
+//   const receipts = await client.notifications.getReceipts({ messageId: "msg_123" });
+// --- End Payload ---
 
-/* Blueprint API Payload 79:
+// --- Blueprint API Payload ---
 // POST /api/v1/approvals/request
-  // Request
-  {
-    "cart_id": "crt_555",
-    "manager_id": "usr_mgr"
-  }
-  // Response
-  {
-    "status": "approval_routed"
-  }
-*/
+//   // Request
+//   {
+//     "cart_id": "crt_555",
+//     "manager_id": "usr_mgr"
+//   }
+//   // Response
+//   {
+//     "status": "approval_routed"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 80:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.approvals.request({ cartId: "crt_555", managerId: "usr_mgr" });
-*/
+//   const result = await client.approvals.request({ cartId: "crt_555", managerId: "usr_mgr" });
+// --- End Payload ---
 
-/* Blueprint API Payload 81:
+// --- Blueprint API Payload ---
 // POST /api/v1/broadcasts
-  // Request
-  {
-    "segment_id": "seg_all_vendors",
-    "message": "System maintenance at 2AM UTC."
-  }
-  // Response
-  {
-    "job_id": "job_992",
-    "estimated_recipients": 150000
-  }
-*/
+//   // Request
+//   {
+//     "segment_id": "seg_all_vendors",
+//     "message": "System maintenance at 2AM UTC."
+//   }
+//   // Response
+//   {
+//     "job_id": "job_992",
+//     "estimated_recipients": 150000
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 82:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.broadcasts.send({ segmentId: "seg_all_vendors", message: "..." });
-*/
+//   const result = await client.broadcasts.send({ segmentId: "seg_all_vendors", message: "..." });
+// --- End Payload ---
 
-/* Blueprint API Payload 83:
+// --- Blueprint API Payload ---
 // PUT /api/v1/suppliers/alerts/config
-  // Request
-  {
-    "digest_frequency": "hourly",
-    "events": ["po.created", "inventory.low"]
-  }
-  // Response
-  {
-    "status": "configured"
-  }
-*/
+//   // Request
+//   {
+//     "digest_frequency": "hourly",
+//     "events": ["po.created", "inventory.low"]
+//   }
+//   // Response
+//   {
+//     "status": "configured"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 84:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.suppliers.updateAlertConfig({ digestFrequency: "hourly", events: ["po.created"] });
-*/
+//   const result = await client.suppliers.updateAlertConfig({ digestFrequency: "hourly", events: ["po.created"] });
+// --- End Payload ---
 
-/* Blueprint API Payload 85:
+// --- Blueprint API Payload ---
 // GET /api/v1/ws/notifications
-  // Connection Upgrade to WebSocket
-  // Incoming JSON Message
-  {
-    "type": "subscribe",
-    "room": "quote_123"
-  }
-*/
+//   // Connection Upgrade to WebSocket
+//   // Incoming JSON Message
+//   {
+//     "type": "subscribe",
+//     "room": "quote_123"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 86:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const ws = client.notifications.connectWebSocket();
-  ws.on("quote_updated", (data) => console.log(data));
-*/
+//   const ws = client.notifications.connectWebSocket();
+//   ws.on("quote_updated", (data) => console.log(data));
+// --- End Payload ---
 
-/* Blueprint API Payload 87:
+// --- Blueprint API Payload ---
 // POST /api/v1/integrations/slack/webhook
-  // Request
-  {
-    "channel_id": "C12345",
-    "webhook_url": "https://hooks.slack.com/..."
-  }
-  // Response
-  {
-    "status": "connected"
-  }
-*/
+//   // Request
+//   {
+//     "channel_id": "C12345",
+//     "webhook_url": "https://hooks.slack.com/..."
+//   }
+//   // Response
+//   {
+//     "status": "connected"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 88:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.integrations.addChatWebhook({ provider: "slack", webhookUrl: "https://..." });
-*/
+//   const result = await client.integrations.addChatWebhook({ provider: "slack", webhookUrl: "https://..." });
+// --- End Payload ---
 
-/* Blueprint API Payload 89:
+// --- Blueprint API Payload ---
 // GET /api/v1/sla/breaches
-  // Response
-  {
-    "breaches": [{"order_id": "ord_99", "hours_overdue": 4}]
-  }
-*/
+//   // Response
+//   {
+//     "breaches": [{"order_id": "ord_99", "hours_overdue": 4}]
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 90:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const breaches = await client.sla.getBreaches();
-*/
+//   const breaches = await client.sla.getBreaches();
+// --- End Payload ---
 
-/* Blueprint API Payload 91:
+// --- Blueprint API Payload ---
 // GET /api/v1/users/usr_1/optimal_channel
-  // Response
-  {
-    "recommended_channel": "sms",
-    "confidence": 0.89
-  }
-*/
+//   // Response
+//   {
+//     "recommended_channel": "sms",
+//     "confidence": 0.89
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 92:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const channel = await client.notifications.getOptimalChannel({ userId: "usr_1" });
-*/
+//   const channel = await client.notifications.getOptimalChannel({ userId: "usr_1" });
+// --- End Payload ---
 
-/* Blueprint API Payload 93:
+// --- Blueprint API Payload ---
 // PATCH /api/v1/orders/ord_123/status
-  // Request
-  {
-    "status": "shipped",
-    "tracking_number": "1Z9999"
-  }
-  // Response
-  {
-    "status": "updated"
-  }
-*/
+//   // Request
+//   {
+//     "status": "shipped",
+//     "tracking_number": "1Z9999"
+//   }
+//   // Response
+//   {
+//     "status": "updated"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 94:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.orders.updateStatus("ord_123", { status: "shipped" });
-*/
+//   const result = await client.orders.updateStatus("ord_123", { status: "shipped" });
+// --- End Payload ---
 
-/* Blueprint API Payload 95:
+// --- Blueprint API Payload ---
 // POST /api/v1/alerts/restock
-  // Request
-  {
-    "sku": "SEM-998",
-    "email": "buyer@corp.com"
-  }
-  // Response
-  {
-    "status": "subscribed"
-  }
-*/
+//   // Request
+//   {
+//     "sku": "SEM-998",
+//     "email": "buyer@corp.com"
+//   }
+//   // Response
+//   {
+//     "status": "subscribed"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 96:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.alerts.subscribeRestock({ sku: "SEM-998", email: "buyer@corp.com" });
-*/
+//   const result = await client.alerts.subscribeRestock({ sku: "SEM-998", email: "buyer@corp.com" });
+// --- End Payload ---
 
-/* Blueprint API Payload 97:
+// --- Blueprint API Payload ---
 // POST /api/v1/rfq/quote_99/comments
-  // Request
-  {
-    "text": "Can we do 10% off for 1000 units?"
-  }
-  // Response
-  {
-    "id": "cmt_1",
-    "status": "posted"
-  }
-*/
+//   // Request
+//   {
+//     "text": "Can we do 10% off for 1000 units?"
+//   }
+//   // Response
+//   {
+//     "id": "cmt_1",
+//     "status": "posted"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 98:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.rfq.addComment("quote_99", { text: "Can we do 10% off?" });
-*/
+//   const result = await client.rfq.addComment("quote_99", { text: "Can we do 10% off?" });
+// --- End Payload ---
 
-/* Blueprint API Payload 99:
+// --- Blueprint API Payload ---
 // POST /api/v1/notifications/schedule
-  // Request
-  {
-    "template_id": "tpl_bf",
-    "run_at": "2024-11-01T09:00:00Z"
-  }
-  // Response
-  {
-    "job_id": "job_11"
-  }
-*/
+//   // Request
+//   {
+//     "template_id": "tpl_bf",
+//     "run_at": "2024-11-01T09:00:00Z"
+//   }
+//   // Response
+//   {
+//     "job_id": "job_11"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 100:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.notifications.schedule({ templateId: "tpl_bf", runAt: "2024-11-01T09:00:00Z" });
-*/
+//   const result = await client.notifications.schedule({ templateId: "tpl_bf", runAt: "2024-11-01T09:00:00Z" });
+// --- End Payload ---
 
-/* Blueprint API Payload 101:
+// --- Blueprint API Payload ---
 // PUT /api/v1/users/usr_1/timezone
-  // Request
-  {
-    "timezone": "America/New_York",
-    "quiet_hours_start": "22:00",
-    "quiet_hours_end": "08:00"
-  }
-  // Response
-  {
-    "status": "updated"
-  }
-*/
+//   // Request
+//   {
+//     "timezone": "America/New_York",
+//     "quiet_hours_start": "22:00",
+//     "quiet_hours_end": "08:00"
+//   }
+//   // Response
+//   {
+//     "status": "updated"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 102:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.users.updateTimePreferences("usr_1", { timezone: "America/New_York", quietHoursStart: "22:00" });
-*/
+//   const result = await client.users.updateTimePreferences("usr_1", { timezone: "America/New_York", quietHoursStart: "22:00" });
+// --- End Payload ---
 
-/* Blueprint API Payload 103:
+// --- Blueprint API Payload ---
 // GET /api/v1/notifications/failed
-  // Response
-  {
-    "failed_jobs": [{"id": "dsp_1", "attempts": 3}]
-  }
-*/
+//   // Response
+//   {
+//     "failed_jobs": [{"id": "dsp_1", "attempts": 3}]
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 104:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const failed = await client.notifications.getFailed();
-*/
+//   const failed = await client.notifications.getFailed();
+// --- End Payload ---
 
-/* Blueprint API Payload 105:
+// --- Blueprint API Payload ---
 // POST /api/v1/translations/upload
-  // Request
-  {
-    "locale": "fr-FR",
-    "content": "order_confirmed = Votre commande {$orderId} est confirmée."
-  }
-  // Response
-  {
-    "status": "loaded"
-  }
-*/
+//   // Request
+//   {
+//     "locale": "fr-FR",
+//     "content": "order_confirmed = Votre commande {$orderId} est confirmée."
+//   }
+//   // Response
+//   {
+//     "status": "loaded"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 106:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.translations.upload({ locale: "fr-FR", content: "..." });
-*/
+//   const result = await client.translations.upload({ locale: "fr-FR", content: "..." });
+// --- End Payload ---
 
-/* Blueprint API Payload 107:
+// --- Blueprint API Payload ---
 // POST /api/v1/auth/login
-  // Request
-  {
-    "email": "admin@corp.com",
-    "password": "..."
-  }
-*/
+//   // Request
+//   {
+//     "email": "admin@corp.com",
+//     "password": "..."
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 108:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const devices = await client.auth.getDevices();
-*/
+//   const devices = await client.auth.getDevices();
+// --- End Payload ---
 
-/* Blueprint API Payload 109:
+// --- Blueprint API Payload ---
 // PUT /api/v1/tenant/smtp
-  // Request
-  {
-    "host": "smtp.sendgrid.net",
-    "port": 587,
-    "user": "apikey",
-    "pass": "..."
-  }
-  // Response
-  {
-    "status": "verified_and_saved"
-  }
-*/
+//   // Request
+//   {
+//     "host": "smtp.sendgrid.net",
+//     "port": 587,
+//     "user": "apikey",
+//     "pass": "..."
+//   }
+//   // Response
+//   {
+//     "status": "verified_and_saved"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 110:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.tenant.setSmtp({ host: "...", port: 587, user: "...", pass: "..." });
-*/
+//   const result = await client.tenant.setSmtp({ host: "...", port: 587, user: "...", pass: "..." });
+// --- End Payload ---
 
-/* Blueprint API Payload 111:
+// --- Blueprint API Payload ---
 // PUT /api/v1/webhooks/config/redaction
-  // Request
-  {
-    "redact_keys": ["credit_card", "ssn"],
-    "mask_char": "*"
-  }
-  // Response
-  {
-    "status": "updated"
-  }
-*/
+//   // Request
+//   {
+//     "redact_keys": ["credit_card", "ssn"],
+//     "mask_char": "*"
+//   }
+//   // Response
+//   {
+//     "status": "updated"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 112:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.webhooks.updateRedactionRules({ redactKeys: ["ssn", "cc"] });
-*/
+//   const result = await client.webhooks.updateRedactionRules({ redactKeys: ["ssn", "cc"] });
+// --- End Payload ---
 
-/* Blueprint API Payload 113:
+// --- Blueprint API Payload ---
 // POST /api/v1/preferences/unsubscribe
-  // Request
-  {
-    "email": "buyer@corp.com",
-    "category": "marketing"
-  }
-  // Response
-  {
-    "status": "unsubscribed"
-  }
-*/
+//   // Request
+//   {
+//     "email": "buyer@corp.com",
+//     "category": "marketing"
+//   }
+//   // Response
+//   {
+//     "status": "unsubscribed"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 114:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.preferences.unsubscribe({ email: "buyer@corp.com", category: "marketing" });
-*/
+//   const result = await client.preferences.unsubscribe({ email: "buyer@corp.com", category: "marketing" });
+// --- End Payload ---
 
-/* Blueprint API Payload 115:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const clicks = await client.notifications.getClicks({ messageId: "msg_123" });
-*/
+//   const clicks = await client.notifications.getClicks({ messageId: "msg_123" });
+// --- End Payload ---
 
-/* Blueprint API Payload 116:
+// --- Blueprint API Payload ---
 // POST /api/v1/siem/setup
-  // Request
-  {
-    "siem_endpoint": "https://splunk.corp.com/hec",
-    "token": "..."
-  }
-  // Response
-  {
-    "status": "active"
-  }
-*/
+//   // Request
+//   {
+//     "siem_endpoint": "https://splunk.corp.com/hec",
+//     "token": "..."
+//   }
+//   // Response
+//   {
+//     "status": "active"
+//   }
+// --- End Payload ---
 
-/* Blueprint API Payload 117:
+// --- Blueprint API Payload ---
 // TypeScript SDK example
-  const result = await client.siem.setup({ siemEndpoint: "...", token: "..." });
-*/
+//   const result = await client.siem.setup({ siemEndpoint: "...", token: "..." });
+// --- End Payload ---
 

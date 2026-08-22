@@ -19,8 +19,7 @@ impl UserRepo {
         &self.pool
     }
 
-    pub async fn sign_up(&self, req: &SignUpRequest, tenant_id: Uuid) -> Result<(Users, (String, String)), sqlx::Error> {
-        let role = req.role.clone().unwrap_or(UserRole::User);
+    pub async fn sign_up(&self, req: &SignUpRequest, tenant_id: Uuid, role: UserRole) -> Result<(Users, (String, String)), sqlx::Error> {
         let email = &req.email;
         let full_name = &req.full_name;
 

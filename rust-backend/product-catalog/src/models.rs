@@ -22,6 +22,10 @@ pub struct Product {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    pub localized_price: Option<f64>,
+    #[sqlx(default)]
+    pub currency: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, FromRow, utoipa::ToSchema)]

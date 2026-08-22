@@ -1,14 +1,14 @@
 use crate::events::{allowed_group_by, metric_table_map, parse_window_to_interval};
 use crate::models::AnalyticsRequestBody;
-use actix_web::{HttpResponse, Responder, web};
-use serde_json::{Value, json};
+use actix_web::{web, HttpResponse, Responder};
+use serde_json::{json, Value};
 use sqlx::Postgres;
 use sqlx::Row;
-use sqlx::{QueryBuilder, postgres::PgPool};
+use sqlx::{postgres::PgPool, QueryBuilder};
 use std::collections::HashMap;
 
-use platform::tenant::TenantContext;
 use platform::db_router::DynamicPoolRouter;
+use platform::tenant::TenantContext;
 
 #[utoipa::path(
     get,
@@ -198,17 +198,12 @@ impl AnalyticsRepo {
 
         // Explicit tenant_id filter for tenant isolation clarity
         let tenant_str = tenant.tenant_id.to_string();
-        where_clauses.push(format!(
-            "( (tenant_id = ${}) OR ((data->>'tenant_id') = ${}) )",
-            bind_values.len() + 1,
-            bind_values.len() + 2
-        ));
-        bind_values.push(tenant_str.clone());
+        where_clauses.push(format!("tenant_id = ${}", bind_values.len() + 1));
         bind_values.push(tenant_str.clone());
 
         // allowed filter columns: union of allowed_group_by plus some known columns
         let mut allowed_filters = allowed_cols.to_vec().to_vec(); // allowed group_by
-        // add usual JSONB-derived columns we might want to filter in some metrics
+                                                                  // add usual JSONB-derived columns we might want to filter in some metrics
         allowed_filters.extend_from_slice(&[
             "product_id",
             "signup_source",
@@ -232,15 +227,8 @@ impl AnalyticsRepo {
 
             // Two cases: column already exists as a top-level column (e.g. payment_method), or a JSONB field in "data->>'...'"
             // We'll try both: prefer direct column equals, else JSONB extraction.
-            where_clauses.push(format!(
-                "( ({} = ${}) OR ((data->>'{}') = ${}) )",
-                key,
-                bind_values.len() + 1,
-                key,
-                bind_values.len() + 2
-            ));
+            where_clauses.push(format!("{} = ${}", key, bind_values.len() + 1));
             // we will push the value twice; QueryBuilder will bind them in order.
-            bind_values.push((&v).to_string());
             bind_values.push((&v).to_string());
         }
 
@@ -324,14 +312,21 @@ impl AnalyticsRepo {
         // Execute
         let pool = match db_router.get_pool(&tenant).await {
             Ok(p) => p,
-            Err(e) => return HttpResponse::InternalServerError().json(json!({"error": format!("DB routing error: {}", e)})),
+            Err(e) => {
+                return HttpResponse::InternalServerError()
+                    .json(json!({"error": format!("DB routing error: {}", e)}))
+            }
         };
         let mut tx = match pool.begin().await {
             Ok(t) => t,
-            Err(e) => return HttpResponse::InternalServerError().json(json!({"error": format!("Tx error: {}", e)})),
+            Err(e) => {
+                return HttpResponse::InternalServerError()
+                    .json(json!({"error": format!("Tx error: {}", e)}))
+            }
         };
         if let Err(e) = tenant.apply_rls(&mut *tx).await {
-            return HttpResponse::InternalServerError().json(json!({"error": format!("RLS error: {}", e)}));
+            return HttpResponse::InternalServerError()
+                .json(json!({"error": format!("RLS error: {}", e)}));
         }
 
         match qx.fetch_one(&mut *tx).await {
@@ -349,5 +344,3 @@ impl AnalyticsRepo {
         }
     }
 }
-
-

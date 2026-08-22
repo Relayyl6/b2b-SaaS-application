@@ -1,7 +1,17 @@
 use actix_web::web;
-use crate::handlers::*;
+use crate::handlers;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
-    cfg.route("/v1/tenants", web::post().to(create_tenant))
-       .route("/v1/tenants/keys", web::post().to(generate_api_key_handler));
+    cfg.service(
+        web::scope("/v1/tenants")
+            .route("", web::post().to(handlers::create_tenant))
+            .route("", web::get().to(handlers::list_tenants))
+            .route("/{tenant_id}", web::get().to(handlers::get_tenant))
+            .route("/{tenant_id}", web::put().to(handlers::update_tenant))
+            .route("/{tenant_id}", web::delete().to(handlers::delete_tenant))
+            .route("/{tenant_id}/keys", web::get().to(handlers::list_api_keys))
+            .route("/{tenant_id}/keys", web::post().to(handlers::generate_api_key))
+            .route("/{tenant_id}/keys/{key_id}", web::delete().to(handlers::revoke_api_key))
+    )
+    .route("/health", web::get().to(handlers::health));
 }

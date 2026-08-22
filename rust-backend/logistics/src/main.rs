@@ -4,6 +4,7 @@ mod models;
 mod publisher;
 mod rabbit_pub;
 mod redis_sub;
+mod router;
 
 use actix_web::{web, App, HttpServer};
 use dotenvy::dotenv;

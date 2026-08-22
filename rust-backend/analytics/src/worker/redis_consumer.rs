@@ -12,27 +12,50 @@ pub const EVENTS: &[&str] = &[
     "order.cancelled",
     "order.shipped",
     "order.delivered",
+    "order.pending",
+    "order.failed",
+    "order.refunded",
+    "order.processing",
+    "order.deleted",
+    "order.review_requested",
     "product.created",
     "product.updated",
     "product.deleted",
     "product.viewed",
+    "product.searched",
+    "product.vector_searched",
     "inventory.reserved",
     "inventory.updated",
     "inventory.lowstock",
     "inventory.released",
+    "inventory.release_command",
+    "inventory.viewed",
     "logistics.shipment_created",
     "logistics.shipment_updated",
     "logistics.shipment_cancelled",
     "payment.succeeded",
     "payment.failed",
     "payment.refunded",
+    "payment.cancelled",
+    "payment.processing",
+    "payment.initiated",
+    "payment.success",
+    "payment.refund_command",
+    "payments.refund.requested",
     "user.created",
     "user.updated",
+    "user.deleted",
+    "user.password_reset_requested",
     "supplier.created",
     "supplier.status_updated",
     "supplier.updated",
     "notification.sent",
     "notification.failed",
+    "tenant.created",
+    "tenant.updated",
+    "tenant.deleted",
+    "apikey.generated",
+    "apikey.revoked",
 ];
 
 pub async fn run_redis_consumer(
@@ -91,12 +114,16 @@ pub async fn run_redis_consumer(
 
                 let db_res = insert_event(&pool, &event).await;
                 let redis_res = update_redis(&event.data, &redis_client).await;
+                let advanced_res = process_advanced_analytics(&pool, &event).await;
 
                 if let Err(e) = db_res {
                     error!("DB insertion failed: {}", e);
                 }
                 if let Err(e) = redis_res {
                     error!("Redis update failed: {}", e);
+                }
+                if let Err(e) = advanced_res {
+                    error!("Advanced analytics ingestion failed: {}", e);
                 }
 
                 Ok(())
@@ -195,4 +222,94 @@ async fn update_redis(
         _ => 0,
     };
     Ok(result)
+}
+
+async fn process_advanced_analytics(pool: &PgPool, event: &Event) -> Result<(), sqlx::Error> {
+    let tenant_id = event.tenant_id.unwrap_or_else(|| uuid::Uuid::nil());
+
+    match event.event_type.as_str() {
+        "logistics.shipment_cancelled" => {
+            let shipment_id = event
+                .data
+                .get("shipment_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let reason = event
+                .data
+                .get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+
+            sqlx::query(
+                r#"
+                INSERT INTO analytics.shipment_sla_breaches (shipment_id, tenant_id, breach_reason, recorded_at)
+                VALUES ($1, $2, $3, NOW())
+                ON CONFLICT (shipment_id) DO NOTHING
+                "#
+            )
+            .bind(shipment_id)
+            .bind(tenant_id)
+            .bind(reason)
+            .execute(pool).await?;
+        }
+        "inventory.lowstock" => {
+            let _ = sqlx::query("REFRESH MATERIALIZED VIEW CONCURRENTLY analytics.inventory_daily")
+                .execute(pool)
+                .await;
+        }
+        "inventory.viewed" | "product.viewed" => {
+            let _ =
+                sqlx::query("REFRESH MATERIALIZED VIEW CONCURRENTLY analytics.product_views_daily")
+                    .execute(pool)
+                    .await;
+        }
+        "user.updated" | "user.deleted" | "user.created" => {
+            let user_id = event
+                .data
+                .get("user_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+
+            sqlx::query(
+                r#"
+                INSERT INTO analytics.user_ml_features (user_id, tenant_id, last_active, interaction_count, churn_risk_score)
+                VALUES ($1, $2, NOW(), 1, CASE WHEN $3 = 'user.deleted' THEN 1.0 ELSE 0.1 END)
+                ON CONFLICT (user_id) DO UPDATE 
+                SET last_active = NOW(),
+                    interaction_count = analytics.user_ml_features.interaction_count + 1,
+                    churn_risk_score = CASE WHEN $3 = 'user.deleted' THEN 1.0 ELSE analytics.user_ml_features.churn_risk_score END
+                "#
+            )
+            .bind(user_id)
+            .bind(tenant_id)
+            .bind(&event.event_type)
+            .execute(pool).await?;
+        }
+        "payments.refund.requested" | "payment.refund_command" | "payment.refunded" => {
+            let payment_id = event
+                .data
+                .get("payment_id")
+                .or_else(|| event.data.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            sqlx::query(
+                r#"
+                INSERT INTO analytics.refund_metrics (payment_id, tenant_id, requested_at, status)
+                VALUES ($1, $2, NOW(), 'requested')
+                ON CONFLICT (payment_id) DO NOTHING
+                "#,
+            )
+            .bind(payment_id)
+            .bind(tenant_id)
+            .execute(pool)
+            .await?;
+
+            let _ = sqlx::query("REFRESH MATERIALIZED VIEW CONCURRENTLY analytics.payments_daily")
+                .execute(pool)
+                .await;
+        }
+        _ => {}
+    }
+
+    Ok(())
 }

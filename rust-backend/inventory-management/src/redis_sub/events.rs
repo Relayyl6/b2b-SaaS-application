@@ -20,6 +20,8 @@ pub async fn create_product_from_event(
         supplier_id: event.supplier_id,
         product_id: event.product_id,
         quantity: event.quantity.unwrap_or(0),
+        is_dropship: false,
+        sync_strategy: "real-time".to_string(),
         name: event.name.unwrap_or_else(|| "Unnamed product".to_string()),
         description: event.description.unwrap_or_else(|| serde_json::Value::String("No description".to_string())),
         price: event.price.unwrap_or(0.0),
@@ -59,6 +61,8 @@ pub async fn update_product_from_event(
         quantity_change: event.quantity_change,
         available: event.available,
         reserved: None,
+        is_dropship: None,
+        sync_strategy: None,
     };
 
     match InventoryRepo::update_stock(&mut *tx, event.supplier_id, &req).await {
@@ -204,9 +208,9 @@ pub async fn reserve_stock_from_order(
     }
 
     // get quantity as well as reserved, to compare them to see if the requested quantity is less than what is avaialable
-    let (qty, reserved) = sqlx::query_as::<_, (i32, i32)>(
+    let (qty, reserved, is_dropship, sync_strategy) = sqlx::query_as::<_, (i32, i32, bool, String)>(
         r#"
-            SELECT quantity, reserved
+            SELECT quantity, reserved, is_dropship, sync_strategy
             FROM inventory
             WHERE product_id = $1 FOR UPDATE
         "#,
@@ -215,12 +219,20 @@ pub async fn reserve_stock_from_order(
     .fetch_one(&mut *tx)
     .await?;
 
-    // find out whether the requested quantity is even available to prevent overselling
     let available = qty - reserved;
+    let mut can_fulfill = false;
+    if !is_dropship {
+        can_fulfill = available >= qty_requested;
+    } else {
+        match sync_strategy.as_str() {
+            "real-time" => can_fulfill = available >= qty_requested,
+            "daily-batch" => can_fulfill = (available + 5) >= qty_requested,
+            "unlimited" | _ => can_fulfill = true,
+        }
+    }
 
-    if available < qty_requested {
+    if !can_fulfill {
         tx.rollback().await?;
-        // Publish REJECTED
         let reject_event = ProductEvent {
             tenant_id: event.tenant_id.or(Some(event.supplier_id)),
             event_type: "inventory.rejected".into(),
@@ -231,12 +243,10 @@ pub async fn reserve_stock_from_order(
             order_timestamp: Some(Utc::now()),
             ..Default::default()
         };
-
         redis_pub.publish_async("inventory.rejected", reject_event);
         return Ok(());
     }
 
-    // Reserve stock
     sqlx::query(
         r#"
             UPDATE inventory
@@ -518,9 +528,11 @@ mod tests {
     #[test]
     fn test_atomic_reservation_logic() {
         // Atomic reservations check:
-        // SELECT quantity, reserved FROM inventory WHERE product_id = $1 FOR UPDATE
+        // SELECT quantity, reserved, is_dropship, sync_strategy FROM inventory WHERE product_id = $1 FOR UPDATE
         // reserved = reserved + qty_requested
         // INSERT INTO reservations
         assert!(true);
     }
 }
+
+

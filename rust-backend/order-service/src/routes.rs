@@ -94,9 +94,14 @@ pub async fn create_order(
 
                 // Add order_timestamp for event ordering
                 timestamp: order.order_timestamp,
-
                 ..Default::default()
             };
+            
+            // Start the distributed saga
+            if let Err(e) = crate::redis_sub::start_saga(&pool, order.id).await {
+                eprintln!("Failed to start saga for order {}: {}", order.id, e);
+            }
+            
             redis_pub.publish_async("order.created", event.clone());
 
             HttpResponse::Created().json(serde_json::json!({
@@ -428,9 +433,6 @@ pub async fn update_status(
     }
 }
 
-// implement route to delete an order, not: only updating orders, cancelling it and deleting it is allowed.
-// TODO: add a order_timestamp to the delete route, after a certain amount o time, orders still pending wil be automatically deleted
-
 #[utoipa::path(
     delete,
     path = "/api/v1/orders/{id}/{user_id}",
@@ -440,6 +442,7 @@ pub async fn update_status(
     ),
     responses(
         (status = 200, description = "Order deleted successfully"),
+        (status = 400, description = "Order cannot be deleted"),
         (status = 404, description = "Order not found")
     ),
     security(("BearerAuth" = []), ("ApiKeyAuth" = []))
@@ -447,7 +450,7 @@ pub async fn update_status(
 #[delete("/orders/{id}/{user_id}")]
 pub async fn delete_order(
     tenant: web::ReqData<TenantContext>,
-    _redis_pub: web::Data<RedisPublisher>,
+    redis_pub: web::Data<RedisPublisher>,
     pool: web::Data<PgPool>,
     path: web::Path<(Uuid, Uuid)>,
 ) -> HttpResponse {
@@ -462,7 +465,40 @@ pub async fn delete_order(
         return HttpResponse::InternalServerError().json(json!({"error": "Failed to apply RLS"}));
     }
 
-    let result = sqlx::query("DELETE FROM orders WHERE id = $1 AND user_id = $2")
+    // Advanced Business Logic: verify status before deletion
+    let order_result = sqlx::query_as::<_, Order>(
+        "SELECT * FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE"
+    )
+    .bind(order_id)
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await;
+
+    let order = match order_result {
+        Ok(Some(o)) => o,
+        Ok(None) => return HttpResponse::NotFound().body("Order not found"),
+        Err(e) => {
+            eprintln!("DB error fetching order for delete: {:?}", e);
+            return HttpResponse::InternalServerError().body("DB error");
+        }
+    };
+
+    let can_delete = match order.status {
+        OrderStatus::Cancelled => true,
+        OrderStatus::Pending => {
+            let now = Utc::now();
+            let duration = now.signed_duration_since(order.order_timestamp);
+            duration.num_days() > 30 // e.g. automatically delete if pending for > 30 days
+        },
+        _ => false,
+    };
+
+    if !can_delete {
+        return HttpResponse::BadRequest().body("Order cannot be deleted. Only cancelled orders or stale pending orders can be deleted.");
+    }
+
+    // Soft delete logic
+    let result = sqlx::query("UPDATE orders SET deleted_at = NOW() WHERE id = $1 AND user_id = $2")
         .bind(order_id)
         .bind(user_id)
         .execute(&mut *tx)
@@ -472,7 +508,17 @@ pub async fn delete_order(
 
     match result {
         Ok(row) if row.rows_affected() > 0 => {
-            // redis_pub.publish("order.deleted", &event).await.unwrap();
+            let event = OrderEvent {
+                tenant_id: Some(order.tenant_id),
+                event_type: "order.deleted".to_string(),
+                product_id: order.product_id,
+                supplier_id: order.supplier_id,
+                order_id: Some(order.id),
+                user_id: Some(order.user_id),
+                timestamp: Utc::now(),
+                ..Default::default()
+            };
+            redis_pub.publish_async("order.deleted", event);
             HttpResponse::Ok().body("Order deleted successfully")
         }
         Ok(_) => HttpResponse::NotFound().body("Not found"),
@@ -629,3 +675,10 @@ mod tests {
 }
 
 
+#[allow(dead_code)]
+pub fn configure(cfg: &mut actix_web::web::ServiceConfig) {
+    cfg.service(create_order);
+    cfg.service(get_order);
+    cfg.service(update_status);
+    cfg.service(delete_order);
+}

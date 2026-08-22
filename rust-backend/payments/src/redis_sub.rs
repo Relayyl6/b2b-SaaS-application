@@ -176,10 +176,13 @@ async fn handle_event(
                 let stripe_account_id = match res {
                     Ok(r) if r.status().is_success() => {
                         let json: serde_json::Value = r.json().await.unwrap_or_default();
-                        json["stripe_connect_id"].as_str().unwrap_or(&format!("acct_mock_{}", intent.supplier_id)).to_string()
+                        json["stripe_connect_id"].as_str().unwrap_or("").to_string()
                     }
-                    _ => format!("acct_mock_{}", intent.supplier_id)
+                    _ => "".to_string()
                 };
+                if stripe_account_id.is_empty() {
+                    return Err(format!("Supplier {} has no configured Stripe account", intent.supplier_id).into());
+                }
 
                 match stripe_client.transfer_to_supplier(payout_amount, &intent.currency, &stripe_account_id, Some(&intent.id.to_string())).await {
                     Ok(tr_id) => println!("Transferred {} cents to {} (Transfer ID: {})", payout_amount, stripe_account_id, tr_id),

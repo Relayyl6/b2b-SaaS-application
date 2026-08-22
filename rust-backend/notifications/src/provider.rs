@@ -5,7 +5,6 @@ use std::env;
 
 #[derive(Clone)]
 pub struct NotificationProvider {
-    dry_run: bool,
     client: reqwest::Client,
     email_webhook_url: Option<String>,
     sms_webhook_url: Option<String>,
@@ -21,9 +20,6 @@ pub struct NotificationProvider {
 impl NotificationProvider {
     pub fn from_env() -> Self {
         Self {
-            dry_run: env::var("NOTIFICATION_DRY_RUN")
-                .map(|value| value != "false")
-                .unwrap_or(true),
             client: reqwest::Client::new(),
             email_webhook_url: env_non_empty("EMAIL_WEBHOOK_URL"),
             sms_webhook_url: env_non_empty("SMS_WEBHOOK_URL"),
@@ -39,14 +35,6 @@ impl NotificationProvider {
     }
 
     pub async fn send(&self, notification: &Notification) -> Result<(), String> {
-        if self.dry_run {
-            println!(
-                "notification dry-run: {:?} to {} subject={:?}",
-                notification.channel, notification.recipient, notification.subject
-            );
-            return Ok(());
-        }
-
         match &notification.channel {
             NotificationChannel::InApp => Ok(()),
             NotificationChannel::Email => self.send_email(notification).await,

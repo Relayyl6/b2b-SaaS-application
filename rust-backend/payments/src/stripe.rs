@@ -38,13 +38,7 @@ impl StripeClient {
         metadata: Option<Value>,
         idempotency_key: &str,
     ) -> Result<StripeIntentResponse, String> {
-        if !self.is_configured() {
-            // Mock response if Stripe is not configured
-            return Ok(StripeIntentResponse {
-                id: format!("pi_mock_{}", uuid::Uuid::new_v4()),
-                client_secret: "mock_client_secret".to_string(),
-            });
-        }
+
 
         let mut form = vec![
             ("amount", amount_cents.to_string()),
@@ -88,9 +82,7 @@ impl StripeClient {
     }
 
     pub async fn cancel_payment_intent(&self, stripe_id: &str) -> Result<(), String> {
-        if !self.is_configured() || stripe_id.starts_with("pi_mock_") {
-            return Ok(());
-        }
+
 
         let response = self
             .client
@@ -111,9 +103,7 @@ impl StripeClient {
     }
 
     pub async fn refund_payment(&self, stripe_id: &str, amount_cents: Option<i64>, idempotency_key: Option<&str>) -> Result<(), String> {
-        if !self.is_configured() || stripe_id.starts_with("pi_mock_") {
-            return Ok(());
-        }
+
 
         let mut form = vec![("payment_intent", stripe_id.to_string())];
         if let Some(amt) = amount_cents {
@@ -150,9 +140,7 @@ impl StripeClient {
         destination_account: &str,
         idempotency_key: Option<&str>,
     ) -> Result<String, String> {
-        if !self.is_configured() || destination_account.starts_with("acct_mock_") {
-            return Ok(format!("tr_mock_{}", uuid::Uuid::new_v4()));
-        }
+
 
         let form = vec![
             ("amount", amount_cents.to_string()),
@@ -195,11 +183,7 @@ impl StripeClient {
         sig_header: &str,
     ) -> Result<(), &'static str> {
         let Some(webhook_secret) = &self.webhook_secret else {
-            if self.is_configured() {
-                return Err("Webhook secret is required when Stripe is configured");
-            }
-            // Accept all ONLY if Stripe is totally mocked
-            return Ok(());
+            return Err("Webhook secret is required");
         };
 
         // Parse signature header (e.g. t=1492774577,v1=5257a869e7ecebe...)

@@ -28,11 +28,23 @@ pub enum UserRole {
 
 #[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
 pub struct SignUpRequest {
-    pub tenant_id: Option<Uuid>,
     pub email: String,
     pub password: String,
     pub full_name: String,
-    pub role: Option<UserRole>,
+    pub invite_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
+pub struct InviteUserRequest {
+    pub email: String,
+    pub role: UserRole,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct InvitePayload {
+    pub email: String,
+    pub role: UserRole,
+    pub tenant_id: Uuid,
 }
 
 #[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]

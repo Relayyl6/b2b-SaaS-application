@@ -1,1 +1,0 @@
-// Supplier Management specific errors

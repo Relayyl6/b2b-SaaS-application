@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::db::NotificationRepo;
 use crate::models::{
-    CreateNotificationRequest, ListNotificationsQuery, Notification, NotificationChannel, NotificationDevice, RegisterDeviceRequest, UpdatePreferencesRequest, UserPreference,
+    CreateNotificationRequest, ListNotificationsQuery, NotificationChannel, RegisterDeviceRequest, UpdatePreferencesRequest,
 };
 use crate::provider::NotificationProvider;
 
@@ -71,9 +71,16 @@ pub async fn create_notification(
             match NotificationRepo::create(&mut *tx, tenant.tenant_id, &device_request).await {
                 Ok(notification) => {
                     let id = notification.id;
+                    if let Err(e) = tx.commit().await {
+                        return HttpResponse::InternalServerError().body(format!("db commit error: {e}"));
+                    }
+                    let mut conn = match pool.acquire().await {
+                        Ok(c) => c,
+                        Err(e) => return HttpResponse::InternalServerError().body(format!("db connection error: {e}")),
+                    };
                     let delivered = match provider.send(&notification).await {
-                        Ok(()) => NotificationRepo::mark_sent(&mut *tx, id).await,
-                        Err(error) => NotificationRepo::mark_failed(&mut *tx, id, &error).await,
+                        Ok(()) => NotificationRepo::mark_sent(&mut *conn, id).await,
+                        Err(error) => NotificationRepo::mark_failed(&mut *conn, id, &error).await,
                     };
 
                     match delivered {
@@ -83,6 +90,14 @@ pub async fn create_notification(
                                 .body(format!("db error: {e}"));
                         }
                     }
+                    // Since we committed the tx, we need to begin a new one for the next iteration
+                    tx = match pool.begin().await {
+                        Ok(tx) => tx,
+                        Err(e) => return HttpResponse::InternalServerError().body(format!("db error: {e}")),
+                    };
+                    if let Err(e) = tenant.apply_rls(&mut *tx).await {
+                        return HttpResponse::InternalServerError().body(format!("rls error: {e}"));
+                    }
                 }
                 Err(e) => {
                     return HttpResponse::InternalServerError().body(format!("db error: {e}"))
@@ -90,28 +105,30 @@ pub async fn create_notification(
             }
         }
 
-        if let Err(e) = tx.commit().await {
-            return HttpResponse::InternalServerError().body(format!("db commit error: {e}"));
-        }
+        let _ = tx.commit().await;
         return HttpResponse::Created().json(sent);
     }
 
     match NotificationRepo::create(&mut *tx, tenant.tenant_id, &request).await {
         Ok(notification) => {
             let id = notification.id;
+            if let Err(e) = tx.commit().await {
+                return HttpResponse::InternalServerError().body(format!("db commit error: {e}"));
+            }
+            let mut conn = match pool.acquire().await {
+                Ok(c) => c,
+                Err(e) => return HttpResponse::InternalServerError().body(format!("db connection error: {e}")),
+            };
             let res = match provider.send(&notification).await {
-                Ok(()) => match NotificationRepo::mark_sent(&mut *tx, id).await {
+                Ok(()) => match NotificationRepo::mark_sent(&mut *conn, id).await {
                     Ok(sent) => HttpResponse::Created().json(sent),
                     Err(e) => HttpResponse::InternalServerError().body(format!("db error: {e}")),
                 },
-                Err(error) => match NotificationRepo::mark_failed(&mut *tx, id, &error).await {
+                Err(error) => match NotificationRepo::mark_failed(&mut *conn, id, &error).await {
                     Ok(failed) => HttpResponse::Accepted().json(failed),
                     Err(e) => HttpResponse::InternalServerError().body(format!("db error: {e}")),
                 },
             };
-            if let Err(e) = tx.commit().await {
-                return HttpResponse::InternalServerError().body(format!("db commit error: {e}"));
-            }
             res
         }
         Err(sqlx::Error::Protocol(msg)) if msg.contains("opted out") => {

@@ -7,31 +7,22 @@ mod worker;
 
 use crate::handlers::AnalyticsRepo;
 use crate::worker::consumer::RabbitConsumer;
-use actix_web::{App, HttpServer, web};
+use actix_web::{web, App, HttpServer};
 use dotenvy::dotenv;
+use platform::db_router::DynamicPoolRouter;
+use platform::middleware::tenant_middleware::TenantAuthMiddleware;
 use redis::Client;
 use sqlx::postgres::PgPoolOptions;
 use std::env;
-use utoipa::OpenApi;
-use utoipa_swagger_ui::SwaggerUi;
-use platform::middleware::tenant_middleware::TenantAuthMiddleware;
-use platform::db_router::DynamicPoolRouter;
 use tokio::spawn;
 use tracing::{error, subscriber};
+use utoipa::OpenApi;
+use utoipa_swagger_ui::SwaggerUi;
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        handlers::get_analytics,
-        handlers::post_analytics,
-        handlers::health
-    ),
-    components(
-        schemas(
-            models::AnalyticsRequestBody,
-            models::AnalyticsRequestQuery
-        )
-    )
+    paths(handlers::get_analytics, handlers::post_analytics, handlers::health),
+    components(schemas(models::AnalyticsRequestBody, models::AnalyticsRequestQuery))
 )]
 struct ApiDoc;
 use tracing_subscriber::FmtSubscriber;
@@ -93,22 +84,31 @@ async fn main() -> std::io::Result<()> {
     let pool_clone_redis = pool.clone();
     let redis_client_clone_2 = redis_client.clone();
     spawn(async move {
-        if let Err(e) = crate::worker::redis_consumer::run_redis_consumer(pool_clone_redis, redis_client_clone_2).await {
+        if let Err(e) = crate::worker::redis_consumer::run_redis_consumer(
+            pool_clone_redis,
+            redis_client_clone_2,
+        )
+        .await
+        {
             error!("Redis Worker error: {:?}", e);
         }
+    });
+
+    let pool_clone_forecaster = pool.clone();
+    spawn(async move {
+        crate::worker::forecasting::run_forecaster(pool_clone_forecaster).await;
     });
 
     tracing::info!("Analytics Service listening on 0.0.0.0:{}", port);
 
     let jwt_secret = env::var("SECRET").unwrap_or_else(|_| "something".to_string());
-    let middleware = TenantAuthMiddleware::with_redis(redis_client.get_ref().clone())
-        .with_secret(jwt_secret);
+    let middleware = TenantAuthMiddleware::with_redis(redis_client.get_ref().clone());
 
     let _ = HttpServer::new(move || {
         App::new()
             .service(
                 SwaggerUi::new("/swagger-ui/{_:.*}")
-                    .url("/api-docs/openapi.json", ApiDoc::openapi())
+                    .url("/api-docs/openapi.json", ApiDoc::openapi()),
             )
             .app_data(pool.clone())
             .app_data(repo.clone())
@@ -116,18 +116,11 @@ async fn main() -> std::io::Result<()> {
             .app_data(db_router.clone())
             .app_data(redis_client.clone())
             .wrap(middleware.clone())
-            .route(
-                "/health",
-                web::get().to(handlers::health),
-            )
-            .route(
-                "/analytics",
-                web::get().to(handlers::get_analytics),
-            )
-            .route(
-                "/analytics",
-                web::post().to(handlers::post_analytics),
-            )
+            .configure(analytics::reporting::configure)
+            .configure(analytics::recommendations::configure)
+            .route("/health", web::get().to(handlers::health))
+            .route("/analytics", web::get().to(handlers::get_analytics))
+            .route("/analytics", web::post().to(handlers::post_analytics))
     })
     .bind(format!("0.0.0.0:{}", port))?
     .run()

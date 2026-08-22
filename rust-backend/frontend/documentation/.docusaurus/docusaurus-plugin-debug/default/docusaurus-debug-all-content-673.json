@@ -1,0 +1,100 @@
+{
+  "docusaurus-plugin-content-docs": {
+    "default": {
+      "loadedVersions": [
+        {
+          "versionName": "current",
+          "label": "Next",
+          "banner": null,
+          "badge": false,
+          "noIndex": false,
+          "className": "docs-version-current",
+          "path": "/",
+          "tagsPath": "/tags",
+          "isLast": true,
+          "routePriority": -1,
+          "sidebarFilePath": "C:\\Users\\USER\\Documents\\Previous\\E-commerce\\b2b-SaaS-application\\rust-backend\\frontend\\documentation\\sidebars.js",
+          "contentPath": "C:\\Users\\USER\\Documents\\Previous\\E-commerce\\b2b-SaaS-application\\rust-backend\\frontend\\documentation\\docs",
+          "contentPathLocalized": "C:\\Users\\USER\\Documents\\Previous\\E-commerce\\b2b-SaaS-application\\rust-backend\\frontend\\documentation\\i18n\\en\\docusaurus-plugin-content-docs\\current",
+          "docs": [
+            {
+              "id": "event-registry",
+              "title": "Event & Webhook Registry",
+              "description": "When testing the platform, subscribing to webhooks, or listening to the RabbitMQ/Redis streams, use the following exact event keys.",
+              "source": "@site/docs/event-registry.md",
+              "sourceDirName": ".",
+              "slug": "/event-registry",
+              "permalink": "/event-registry",
+              "draft": false,
+              "unlisted": false,
+              "tags": [],
+              "version": "current",
+              "sidebarPosition": 2,
+              "frontMatter": {
+                "sidebar_position": 2,
+                "title": "Event & Webhook Registry"
+              },
+              "sidebar": "docsSidebar",
+              "previous": {
+                "title": "CaaS Integration Guide",
+                "permalink": "/intro"
+              }
+            },
+            {
+              "id": "intro",
+              "title": "CaaS Integration Guide",
+              "description": "Welcome to the B2B Commerce-as-a-Service (CaaS) documentation for dropshippers, suppliers, and developers.",
+              "source": "@site/docs/intro.md",
+              "sourceDirName": ".",
+              "slug": "/intro",
+              "permalink": "/intro",
+              "draft": false,
+              "unlisted": false,
+              "tags": [],
+              "version": "current",
+              "sidebarPosition": 1,
+              "frontMatter": {
+                "sidebar_position": 1
+              },
+              "sidebar": "docsSidebar",
+              "next": {
+                "title": "Event & Webhook Registry",
+                "permalink": "/event-registry"
+              }
+            }
+          ],
+          "drafts": [],
+          "sidebars": {
+            "docsSidebar": [
+              {
+                "type": "doc",
+                "id": "intro"
+              },
+              {
+                "type": "doc",
+                "id": "event-registry"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "docusaurus-plugin-content-blog": {
+    "default": {
+      "blogSidebarTitle": "Recent posts",
+      "blogPosts": [],
+      "blogListPaginated": [],
+      "blogTags": {},
+      "blogTagsListPath": "/blog/tags",
+      "blogTagsPaginated": []
+    }
+  },
+  "docusaurus-plugin-content-pages": {
+    "default": []
+  },
+  "docusaurus-plugin-debug": {},
+  "docusaurus-theme-classic": {},
+  "docusaurus-bootstrap-plugin": {},
+  "docusaurus-mdx-fallback-plugin": {}
+}

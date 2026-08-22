@@ -4,6 +4,9 @@ mod models;
 mod rabbit_pub;
 mod redis_pub;
 mod storage;
+pub mod search;
+pub mod reviews;
+pub mod i18n;
 
 use crate::db::ProductRepo;
 use crate::redis_pub::RedisPublisher;
@@ -30,7 +33,10 @@ use utoipa_swagger_ui::SwaggerUi;
         handlers::register_product_asset,
         handlers::list_product_assets,
         handlers::delete_product_asset,
-        handlers::sign_cloudinary_upload
+        handlers::sign_cloudinary_upload,
+        search::search_products,
+        reviews::submit_review,
+        i18n::add_translation
     ),
     components(
         schemas(
@@ -41,7 +47,13 @@ use utoipa_swagger_ui::SwaggerUi;
             crate::models::BulkCreateRequest,
             crate::models::RegisterProductAssetRequest,
             crate::models::SignAssetUploadRequest,
-            crate::models::SignedUploadResponse
+            crate::models::SignedUploadResponse,
+            search::VectorSearchRequest,
+            search::SearchResult,
+            reviews::SubmitReviewRequest,
+            reviews::ReviewResponse,
+            i18n::TranslationRequest,
+            i18n::TranslationResponse
         )
     )
 )]
@@ -71,13 +83,13 @@ async fn main() -> std::io::Result<()> {
         Some(url) => match RedisPublisher::new(url).await {
             Ok(pubw) => web::Data::new(pubw),
             Err(e) => {
-                eprintln!("⚠️ Failed to connect to Redis: {:?}", e);
-                eprintln!("⚠️ Continuing without Redis publishing capabilities...");
+                eprintln!("?? Failed to connect to Redis: {:?}", e);
+                eprintln!("?? Continuing without Redis publishing capabilities...");
                 web::Data::new(RedisPublisher::new_noop())
             }
         },
         None => {
-            eprintln!("⚠️ No REDIS_URL configured — using no-op publisher");
+            eprintln!("?? No REDIS_URL configured - using no-op publisher");
             web::Data::new(RedisPublisher::new_noop())
         }
     };
@@ -113,10 +125,13 @@ async fn main() -> std::io::Result<()> {
             .app_data(redis_pub.clone())
             .app_data(redis_client.clone())
             .app_data(web::Data::new(storage.clone()))
+            .configure(search::configure)
+            .configure(reviews::configure)
+            .configure(i18n::configure)
             .route("/metrics", web::get().to(metrics::metrics_handler))
             .route("/products", web::post().to(handlers::create_product))
             .route("/products/bulk", web::post().to(handlers::bulk_create))
-            .route("/products/search", web::get().to(handlers::search_products))
+            .route("/products/search_legacy", web::get().to(handlers::search_products))
             .route(
                 "/products/{supplier_id}/{product_id}",
                 web::get().to(handlers::get_single_product),

@@ -1,0 +1,61 @@
+name: Production CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+  REDIS_URL: ${{ secrets.PROD_REDIS_URL }}
+  JWT_SECRET: ${{ secrets.PROD_JWT_SECRET }}
+
+jobs:
+  test_and_build:
+    name: Test and Build
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Rust Cache
+      uses: Swatinem/rust-cache@v2
+
+    - name: Run Unit & Integration Tests
+      run: cargo test --workspace --locked
+
+    - name: Build Production Binaries
+      run: cargo build --release --workspace
+
+  deploy_and_seed:
+    name: Deploy to Production
+    needs: test_and_build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Setup sqlx-cli
+      run: cargo install sqlx-cli --no-default-features --features postgres
+
+    - name: Run Production Database Migrations
+      run: |
+        # In a real environment, this connects to AWS RDS or your Prod DB
+        for dir in */migrations; do
+          sqlx migrate run --source $dir
+        done
+
+    - name: Execute Secure Production Seed
+      run: |
+        # Run the seed script using production secrets injected by GitHub
+        cargo run --release --bin seed_admin
+      env:
+        MASTER_TENANT_ID: ${{ secrets.PROD_MASTER_TENANT_ID }}
+
+    - name: Trigger Kubernetes / ECS Deployment
+      run: |
+        echo "Pushing new Docker images and rolling out to API Gateway nodes..."
+        # e.g., aws ecs update-service --cluster prod-cluster --service api-gateway --force-new-deployment

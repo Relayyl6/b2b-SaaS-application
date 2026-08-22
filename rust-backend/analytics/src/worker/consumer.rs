@@ -138,21 +138,24 @@ impl RabbitConsumer {
                 .as_ref()
                 .and_then(|h| h.inner().get("x-tenant-id"))
                 .and_then(|v| match v {
-                    AMQPValue::LongString(s) => std::str::from_utf8(s.as_bytes()).ok().map(|s| s.to_string()),
+                    AMQPValue::LongString(s) => std::str::from_utf8(s.as_bytes())
+                        .ok()
+                        .map(|s| s.to_string()),
                     AMQPValue::ShortString(s) => Some(s.to_string()),
                     _ => None,
                 });
 
-            let mut analytics_event: Event = match serde_json::from_slice(&delivery.data) {
-                Ok(ev) => match Event::new(ev) {
-                    Ok(ev) => ev,
-                    Err(err) => {
-                        warn!("Failed converting Event -> AnalyticsEvent: {}", err);
-                        // You can ack or reject depending on importance
-                        channel
-                            .basic_ack(delivery.delivery_tag, BasicAckOptions::default())
-                            .await?;
-                        continue;
+            let mut analytics_event: Event = match serde_json::from_slice::<serde_json::Value>(&delivery.data) {
+                Ok(val) => {
+                    let event_type = val.get("event_type").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+                    let tenant_id = val.get("tenant_id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
+                    let timestamp = val.get("timestamp").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).unwrap_or_else(|| Utc::now());
+                    Event {
+                        id: Some(Uuid::new_v4()),
+                        tenant_id,
+                        event_type,
+                        event_timestamp: Some(timestamp),
+                        data: val,
                     }
                 },
                 Err(e) => {
@@ -166,7 +169,9 @@ impl RabbitConsumer {
             };
 
             if let Some(ref tid) = tenant_id_header {
-                if analytics_event.data.get("tenant_id").is_none() || analytics_event.data["tenant_id"].is_null() {
+                if analytics_event.data.get("tenant_id").is_none()
+                    || analytics_event.data["tenant_id"].is_null()
+                {
                     analytics_event.data["tenant_id"] = serde_json::Value::String(tid.clone());
                 }
             }
@@ -230,6 +235,7 @@ async fn insert_event(pool: &PgPool, event: &Event) -> Result<(), sqlx::Error> {
         t if t.starts_with("user.") => "user_id",
         t if t.starts_with("logistics.") => "shipment_id",
         t if t.starts_with("inventory.") => "supplier_id",
+        t if t.starts_with("supplier.") => "supplier_id",
         _ => "random",
     };
 

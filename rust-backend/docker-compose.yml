@@ -1,4 +1,4 @@
-version: "3.9"
+# ============================================================
 
 # ============================================================
 # Commerce-as-a-Service (CaaS) Platform — Local Dev Stack
@@ -10,6 +10,26 @@ version: "3.9"
 #   docker compose down -v        → tear down including volumes
 
 services:
+
+  # ──────────────────────────────────────────────────────────
+  # TRAEFIK API GATEWAY (Production Industry Standard)
+  # ──────────────────────────────────────────────────────────
+  traefik:
+    image: traefik:v2.10
+    container_name: caas_gateway
+    command:
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "80:80"       # The main HTTP entrypoint
+      - "8080:8080"   # Traefik Dashboard
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+    restart: unless-stopped
+    networks:
+      - default
 
   # ──────────────────────────────────────────────────────────
   # POSTGRESQL — Shared tenant DB (Free/Pro tiers)

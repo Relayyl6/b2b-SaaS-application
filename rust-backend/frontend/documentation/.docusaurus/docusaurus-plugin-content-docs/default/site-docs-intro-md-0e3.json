@@ -1,0 +1,22 @@
+{
+  "id": "intro",
+  "title": "CaaS Integration Guide",
+  "description": "Welcome to the B2B Commerce-as-a-Service (CaaS) documentation for dropshippers, suppliers, and developers.",
+  "source": "@site/docs/intro.md",
+  "sourceDirName": ".",
+  "slug": "/intro",
+  "permalink": "/intro",
+  "draft": false,
+  "unlisted": false,
+  "tags": [],
+  "version": "current",
+  "sidebarPosition": 1,
+  "frontMatter": {
+    "sidebar_position": 1
+  },
+  "sidebar": "docsSidebar",
+  "next": {
+    "title": "Event & Webhook Registry",
+    "permalink": "/event-registry"
+  }
+}

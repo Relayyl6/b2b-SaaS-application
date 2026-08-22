@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::db::LogisticsRepo;
 use crate::models::{
-    CreateShipmentRequest, ListShipmentQuery, LogisticsEvent, Shipment, UpdateShipmentStatusRequest,
+    CreateShipmentRequest, ListShipmentQuery, LogisticsEvent, UpdateShipmentStatusRequest,
 };
 use crate::publisher::RedisPublisher;
 use crate::rabbit_pub::RabbitPublisher;
@@ -14,7 +14,7 @@ use crate::rabbit_pub::RabbitPublisher;
     post,
     path = "/shipments",
     request_body = CreateShipmentRequest,
-    responses((status = 201, description = "Shipment created", body = Shipment))
+    responses((status = 201, description = "Shipment created", body = crate::models::Shipment))
 )]
 pub async fn create_shipment(
     tenant: web::ReqData<platform::tenant::TenantContext>,
@@ -36,7 +36,20 @@ pub async fn create_shipment(
         return HttpResponse::InternalServerError().body(format!("rls error: {e}"));
     }
 
-    match repo.create_shipment(&mut *tx, tenant.tenant_id, &req).await {
+    let mut final_req = req.into_inner();
+    if let Ok(Some(optimal_id)) = crate::router::find_optimal_warehouse(
+        &mut *tx,
+        tenant.tenant_id,
+        final_req.order_id,
+        final_req.user_id,
+        final_req.product_id,
+    )
+    .await
+    {
+        final_req.supplier_id = optimal_id;
+    }
+
+    match repo.create_shipment(&mut *tx, tenant.tenant_id, &final_req).await {
         Ok(shipment) => {
             if let Err(e) = tx.commit().await {
                 return HttpResponse::InternalServerError().body(format!("tx commit error: {e}"));
@@ -70,12 +83,14 @@ pub async fn create_shipment(
     get,
     path = "/shipments/{shipment_id}",
     params(("shipment_id" = Uuid, Path, description = "Shipment ID")),
-    responses((status = 200, description = "Shipment found", body = Shipment))
+    responses((status = 200, description = "Shipment found", body = crate::models::Shipment))
 )]
 pub async fn get_shipment(
     tenant: web::ReqData<platform::tenant::TenantContext>,
     db_router: web::Data<platform::db_router::DynamicPoolRouter>,
     repo: web::Data<LogisticsRepo>,
+    redis_pub: web::Data<RedisPublisher>,
+    rabbit_pub: web::Data<RabbitPublisher>,
     path: web::Path<Uuid>,
 ) -> impl Responder {
     let pool = match db_router.get_pool(&tenant).await {
@@ -90,9 +105,27 @@ pub async fn get_shipment(
         return HttpResponse::InternalServerError().body(format!("rls error: {e}"));
     }
 
-    match repo.get_shipment(&mut *tx, path.into_inner()).await {
+    match repo.get_shipment(&mut *tx, tenant.tenant_id, path.into_inner()).await {
         Ok(shipment) => {
             let _ = tx.commit().await;
+
+            // Advanced Business Logic: Track analytics and audit log
+            let event = LogisticsEvent {
+                tenant_id: tenant.tenant_id,
+                event_type: "logistics.shipment_viewed".into(),
+                shipment_id: shipment.id,
+                order_id: shipment.order_id,
+                user_id: shipment.user_id,
+                supplier_id: shipment.supplier_id,
+                product_id: shipment.product_id,
+                status: shipment.status.clone(),
+                tracking_number: shipment.tracking_number.clone(),
+                timestamp: Utc::now(),
+            };
+
+            redis_pub.publish_async("logistics.shipment_viewed", event.clone());
+            rabbit_pub.publish_async(event);
+
             HttpResponse::Ok().json(shipment)
         }
         Err(sqlx::Error::RowNotFound) => HttpResponse::NotFound().body("shipment not found"),
@@ -105,12 +138,14 @@ pub async fn get_shipment(
     get,
     path = "/shipments/supplier/{supplier_id}",
     params(("supplier_id" = Uuid, Path, description = "Supplier ID"), ListShipmentQuery),
-    responses((status = 200, description = "Shipments found", body = Vec<Shipment>))
+    responses((status = 200, description = "Shipments found", body = Vec<crate::models::Shipment>))
 )]
 pub async fn list_supplier_shipments(
     tenant: web::ReqData<platform::tenant::TenantContext>,
     db_router: web::Data<platform::db_router::DynamicPoolRouter>,
     repo: web::Data<LogisticsRepo>,
+    redis_pub: web::Data<RedisPublisher>,
+    rabbit_pub: web::Data<RabbitPublisher>,
     path: web::Path<Uuid>,
     query: web::Query<ListShipmentQuery>,
 ) -> impl Responder {
@@ -127,11 +162,31 @@ pub async fn list_supplier_shipments(
     }
 
     match repo
-        .list_supplier_shipments(&mut *tx, path.into_inner(), &query.into_inner())
+        .list_supplier_shipments(&mut *tx, tenant.tenant_id, path.into_inner(), &query.into_inner())
         .await
     {
         Ok(shipments) => {
             let _ = tx.commit().await;
+            
+            // Advanced Business Logic: Track analytics and audit log for lists
+            for shipment in &shipments {
+                let event = LogisticsEvent {
+                    tenant_id: tenant.tenant_id,
+                    event_type: "logistics.shipment_viewed".into(),
+                    shipment_id: shipment.id,
+                    order_id: shipment.order_id,
+                    user_id: shipment.user_id,
+                    supplier_id: shipment.supplier_id,
+                    product_id: shipment.product_id,
+                    status: shipment.status.clone(),
+                    tracking_number: shipment.tracking_number.clone(),
+                    timestamp: Utc::now(),
+                };
+
+                redis_pub.publish_async("logistics.shipment_viewed", event.clone());
+                rabbit_pub.publish_async(event);
+            }
+
             HttpResponse::Ok().json(shipments)
         }
         Err(e) => HttpResponse::InternalServerError().body(format!("db error: {e}")),
@@ -144,7 +199,7 @@ pub async fn list_supplier_shipments(
     path = "/shipments/{shipment_id}/status",
     params(("shipment_id" = Uuid, Path, description = "Shipment ID")),
     request_body = UpdateShipmentStatusRequest,
-    responses((status = 200, description = "Shipment updated", body = Shipment))
+    responses((status = 200, description = "Shipment updated", body = crate::models::Shipment))
 )]
 pub async fn update_status(
     tenant: web::ReqData<platform::tenant::TenantContext>,
@@ -167,7 +222,7 @@ pub async fn update_status(
         return HttpResponse::InternalServerError().body(format!("rls error: {e}"));
     }
 
-    match repo.update_status(&mut *tx, path.into_inner(), &req).await {
+    match repo.update_status(&mut *tx, tenant.tenant_id, path.into_inner(), &req).await {
         Ok(shipment) => {
             if let Err(e) = tx.commit().await {
                 return HttpResponse::InternalServerError().body(format!("tx commit error: {e}"));
@@ -207,7 +262,7 @@ pub async fn update_status(
     put,
     path = "/shipments/order/{order_id}/cancel",
     params(("order_id" = Uuid, Path, description = "Order ID")),
-    responses((status = 200, description = "Shipment cancelled", body = Shipment))
+    responses((status = 200, description = "Shipment cancelled", body = crate::models::Shipment))
 )]
 pub async fn cancel_shipment_by_order(
     tenant: web::ReqData<platform::tenant::TenantContext>,
@@ -229,7 +284,7 @@ pub async fn cancel_shipment_by_order(
         return HttpResponse::InternalServerError().body(format!("rls error: {e}"));
     }
 
-    match repo.cancel_by_order_id(&mut *tx, path.into_inner()).await {
+    match repo.cancel_by_order_id(&mut *tx, tenant.tenant_id, path.into_inner()).await {
         Ok(shipment) => {
             if let Err(e) = tx.commit().await {
                 return HttpResponse::InternalServerError().body(format!("tx commit error: {e}"));
