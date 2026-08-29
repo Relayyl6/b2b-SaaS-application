@@ -61,7 +61,7 @@ async fn test_rate_limiting() {
             }
         }
     }
-    
+
     if conn_errors == 0 {
         assert!(num_failures > 0, "Rate limiting should have blocked some requests");
     }

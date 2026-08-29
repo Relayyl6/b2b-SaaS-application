@@ -148,37 +148,122 @@ pub async fn list_api_keys(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::Pg
     responses((status = 201, description = "API key generated successfully", body = GenerateKeyResponse)),
     security(("BearerAuth" = []), ("ApiKeyAuth" = []))
 )]
-pub async fn generate_api_key(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, publisher: web::Data<platform::streams::StreamPublisher>, path: web::Path<Uuid>, req: web::Json<GenerateKeyRequest>) -> Result<impl Responder, crate::errors::TenantError> {
-    let tenant_id = path.into_inner();
-    let auth_key = crate::auth::generate_api_key("csk", "live");
+pub async fn generate_api_key_handler(
+    pool: web::Data<PgPool>,
+    redis_client: web::Data<redis::Client>,
+    req: web::Json<GenerateKeyRequest>,
+) -> impl Responder {
+    let api_key = auth::generate_api_key(&req.key_type, &req.environment);
+    let new_id = uuid::Uuid::new_v4();
 
-    match repo.generate_api_key(&pool, &tenant_id, &req.name, &auth_key.prefix, &auth_key.hash, req.scopes.clone(), req.expires_at).await {
-        Ok(key) => {
-            let _ = events::publish_api_key_generated(&pool, &key, &tenant_id, &publisher).await;
-            Ok(HttpResponse::Created().json(GenerateKeyResponse { api_key: key.to_response(Some(&auth_key.plaintext)), plaintext_key: auth_key.plaintext.clone() }))
-        }
-        Err(e) => Err(crate::errors::TenantError::Database(e))
+    // 1. Source of Truth: Save to PostgreSQL
+    let row = sqlx::query(
+        r#"
+        INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, key_type, environment, scopes)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        "#
+    )
+    .bind(new_id)
+    .bind(req.tenant_id)
+    .bind(&req.name)
+    .bind(&api_key.prefix)
+    .bind(&api_key.hash)
+    .bind(&req.key_type)
+    .bind(&req.environment)
+    .bind(&req.scopes)
+    .execute(pool.get_ref())
+    .await;
+
+    if row.is_err() {
+        return HttpResponse::InternalServerError().body("Database error");
     }
+
+    // 2. The Production Sync: Write-Through Cache to Redis
+    let record = serde_json::json!({
+        "id": new_id,
+        "tenant_id": req.tenant_id,
+        "key_prefix": api_key.prefix,
+        "key_hash": api_key.hash,
+        "permissions": req.scopes,
+        "rate_limit_override": None::<u64>,
+        "is_active": true
+    });
+
+    if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+        // The Gateway looks for `api_key:{plaintext_key}`
+        let redis_key = format!("api_key:{}", api_key.plaintext);
+        let _: Result<(), _> = redis::cmd("SET")
+            .arg(&redis_key)
+            .arg(record.to_string())
+            .query_async(&mut conn)
+            .await;
+    }
+
+    // 3. Return plaintext key exactly once to the user
+    HttpResponse::Created().json(GenerateKeyResponse {
+        plaintext_key: api_key.plaintext,
+        prefix: api_key.prefix,
+        key_type: req.key_type.clone(),
+        environment: req.environment.clone(),
+    })
+}
+
+
+
+#[utoipa::path(
+    post,
+    path = "/v1/tenants/fields",
+    request_body = CreateCustomFieldRequest,
+    responses((status = 201, description = "Custom field created"))
+)]
+pub async fn create_custom_field(
+    pool: web::Data<sqlx::PgPool>,
+    req: web::Json<CreateCustomFieldRequest>,
+) -> Result<impl Responder, crate::errors::TenantError> {
+    // In a real app, tenant_id comes from auth context. Using a dummy/default for simplicity here, 
+    // or you can extract it from headers/middleware.
+    let tenant_id = Uuid::new_v4(); // Placeholder
+
+    sqlx::query!(
+        "INSERT INTO tenant_field_schemas (tenant_id, entity_type, field_name, field_type, is_required)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (tenant_id, entity_type, field_name) DO UPDATE 
+         SET field_type = EXCLUDED.field_type, is_required = EXCLUDED.is_required",
+        tenant_id,
+        req.entity_type,
+        req.field_name,
+        req.field_type,
+        req.is_required
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| crate::errors::TenantError::Validation(e.to_string()))?;
+
+    Ok(HttpResponse::Created().json(serde_json::json!({"status": "success"})))
 }
 
 #[utoipa::path(
-    delete,
-    path = "/v1/tenants/{tenant_id}/keys/{key_id}",
-    params(("tenant_id" = Uuid, Path, description = "Tenant ID"), ("key_id" = Uuid, Path, description = "API Key ID")),
-    responses((status = 204, description = "API key revoked successfully")),
-    security(("BearerAuth" = []), ("ApiKeyAuth" = []))
+    get,
+    path = "/v1/tenants/fields/{entity_type}",
+    responses((status = 200, description = "List of custom fields"))
 )]
-pub async fn revoke_api_key(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, publisher: web::Data<platform::streams::StreamPublisher>, path: web::Path<(Uuid, Uuid)>) -> Result<impl Responder, crate::errors::TenantError> {
-    let (tenant_id, key_id) = path.into_inner();
-    let key = repo.get_api_key_by_id(&pool, &key_id, &tenant_id).await;
-    match repo.revoke_api_key(&pool, &key_id, &tenant_id).await {
-        Ok(result) if result.rows_affected() > 0 => {
-            if let Ok(Some(k)) = key { let _ = events::publish_api_key_revoked(&pool, &k, &tenant_id, &publisher).await; }
-            Ok(HttpResponse::NoContent().finish())
-        }
-        Err(e) => Err(crate::errors::TenantError::Database(e)),
-        _ => Err(crate::errors::TenantError::NotFound)
-    }
-}
+pub async fn get_custom_fields(
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<String>,
+) -> Result<impl Responder, crate::errors::TenantError> {
+    let entity_type = path.into_inner();
+    let tenant_id = Uuid::new_v4(); // Placeholder
 
+    let fields = sqlx::query_as!(
+        platform::metadata::CustomFieldSchema,
+        "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id = $1 AND entity_type = $2",
+        tenant_id,
+        entity_type
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| crate::errors::TenantError::Validation(e.to_string()))?;
+
+    Ok(HttpResponse::Ok().json(fields))
+}
 

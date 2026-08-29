@@ -270,7 +270,10 @@ where
                         }
 
                         if let Some(decoded) = decoded_claims {
+
                             jwt_mfa_verified = decoded.claims.mfa_verified.unwrap_or(false);
+
+
                             let user_id = Some(decoded.claims.sub);
                             let tenant_id = decoded.claims.tenant_id.unwrap_or_else(|| {
                                 Uuid::new_v5(&Uuid::NAMESPACE_OID, decoded.claims.sub.as_bytes())

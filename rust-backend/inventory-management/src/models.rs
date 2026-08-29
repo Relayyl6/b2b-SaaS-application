@@ -134,6 +134,7 @@ mod tests {
     }
 }
 
+<<<<<<< HEAD
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
 pub struct SupplierInventorySyncItem {
@@ -151,3 +152,5 @@ pub struct SupplierInventorySyncEvent {
     pub sync_type: String,
     pub items: Vec<SupplierInventorySyncItem>,
 }
+=======
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213

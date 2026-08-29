@@ -16,7 +16,11 @@ pub async fn start_background_workers(pool: PgPool) {
     let webhook_pool = pool.clone();
     tokio::spawn(async move {
         let worker = webhook::WebhookRetryWorker::new(webhook_pool);
+<<<<<<< HEAD
         let _ = worker.run().await;
+=======
+        worker.run().await;
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
     });
 
     tokio::spawn(async move {
@@ -26,5 +30,8 @@ pub async fn start_background_workers(pool: PgPool) {
         }
     });
 }
+<<<<<<< HEAD
 
 
+=======
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213

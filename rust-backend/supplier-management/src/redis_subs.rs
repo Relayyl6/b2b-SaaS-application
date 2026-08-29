@@ -1,4 +1,5 @@
 use sqlx::PgPool;
+<<<<<<< HEAD
 use redis::RedisResult;
 use serde_json::Value;
 use tracing::{info, error};
@@ -6,6 +7,16 @@ use reqwest::Client as HttpClient;
 use chrono::Utc;
 
 use crate::models::WebhookConfig;
+=======
+use redis::{Client, AsyncCommands, RedisResult, Msg};
+use serde_json::Value;
+use tracing::{info, error, warn};
+use std::sync::Arc;
+use reqwest::Client as HttpClient;
+use chrono::Utc;
+
+use crate::models::{WebhookConfig, WebhookDeliveryStatus};
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use crate::error::SupplierError;
 
 pub struct RedisSubscriber {
@@ -72,7 +83,11 @@ impl RedisSubscriber {
 
             match result {
                 Ok(messages) => {
+<<<<<<< HEAD
                     for (_stream, entries) in messages {
+=======
+                    for (stream, entries) in messages {
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
                         for (id, fields) in entries {
                             if let Err(e) = self.process_message(&mut conn, &id, fields).await {
                                 error!("Error processing message {}: {}", id, e);
@@ -118,6 +133,7 @@ impl RedisSubscriber {
 
         info!("Processing event: {} (ID: {})", event_type, event_id);
 
+<<<<<<< HEAD
         // 1. APPLY LOCAL STATE MUTATIONS (if applicable)
         if let Err(e) = self.apply_local_state(&event_type, &payload).await {
             error!("Failed to apply local state for {}: {}", event_type, e);
@@ -130,6 +146,15 @@ impl RedisSubscriber {
             }
             _ => {
                 info!("Unhandled event type for webhook dispatch: {}, acknowledging", event_type);
+=======
+        // Process event based on type
+        match event_type.as_str() {
+            "supplier.created" | "supplier.updated" | "kyc.webhook" | "logistics.shipment_created" => {
+                self.handle_event(event_type.as_str(), &payload, message_id, conn).await?;
+            }
+            _ => {
+                info!("Unhandled event type: {}, acknowledging", event_type);
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
                 // Acknowledge the message
                 let _: RedisResult<()> = redis::cmd("XACK")
                     .arg(&self.stream_key)
@@ -142,6 +167,7 @@ impl RedisSubscriber {
         Ok(())
     }
 
+<<<<<<< HEAD
     /// Mutates the local PostgreSQL database based on incoming Stream events 
     /// (e.g., admin overriding KYC, or an external system suspending a supplier).
     async fn apply_local_state(&self, event_type: &str, payload: &Value) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -180,6 +206,8 @@ impl RedisSubscriber {
         Ok(())
     }
 
+=======
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
     async fn handle_event(
         &self,
         event_type: &str,
@@ -209,7 +237,11 @@ impl RedisSubscriber {
 
             if let Some(config) = config {
                 // Check if this event type is subscribed
+<<<<<<< HEAD
                 let events: &Vec<String> = &config.events;
+=======
+                let events: Vec<String> = config.events.clone();
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
                 let should_deliver = events.contains(&"All".to_string()) || events.contains(&event_type.to_string());
 
                 if should_deliver {
@@ -275,7 +307,11 @@ impl RedisSubscriber {
     }
 
     fn sign_webhook_payload(&self, payload: &Value, secret: &str) -> String {
+<<<<<<< HEAD
         use sha2::Sha256;
+=======
+        use sha2::{Sha256, Digest};
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
         use hmac::{Hmac, Mac};
 
         type HmacSha256 = Hmac<Sha256>;

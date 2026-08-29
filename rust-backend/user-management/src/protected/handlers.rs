@@ -305,13 +305,38 @@ pub async fn invite_user(
         None => return HttpResponse::Unauthorized().json(serde_json::json!({"message": "Missing tenant context"})),
     };
 
+<<<<<<< HEAD
     let invite_token = Uuid::new_v4().to_string();
     let invite_payload = InvitePayload {
+=======
+#[utoipa::path(
+    post,
+    path = "/admin/invite",
+    request_body = crate::models::InviteUserRequest,
+    responses(
+        (status = 201, description = "Invite created successfully")
+    )
+)]
+pub async fn invite_user(
+    tenant_ctx: Option<ReqData<TenantContext>>,
+    redis_client: web::Data<redis::Client>,
+    payload: web::Json<crate::models::InviteUserRequest>,
+) -> HttpResponse {
+    let tenant_id = if let Some(ctx) = tenant_ctx {
+        ctx.tenant_id
+    } else {
+        return HttpResponse::Unauthorized().json(serde_json::json!({"message": "Missing tenant context"}));
+    };
+
+    let invite_token = Uuid::new_v4().to_string();
+    let invite_payload = crate::models::InvitePayload {
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
         email: payload.email.clone(),
         role: payload.role.clone(),
         tenant_id,
     };
 
+<<<<<<< HEAD
     match redis_client.get_multiplexed_async_connection().await {
         Ok(mut conn) => {
             let redis_key = format!("invite:{}", invite_token);
@@ -330,5 +355,19 @@ pub async fn invite_user(
             }))
         },
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"message": "Failed to connect to Redis"})),
+=======
+    if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+        let redis_key = format!("invite:{}", invite_token);
+        let invite_json = serde_json::to_string(&invite_payload).unwrap();
+        // 48 hours TTL
+        let _: Result<(), _> = redis::cmd("SETEX").arg(&redis_key).arg(172800).arg(&invite_json).query_async(&mut conn).await;
+        
+        HttpResponse::Created().json(serde_json::json!({
+            "message": "Invite generated successfully",
+            "invite_token": invite_token
+        }))
+    } else {
+        HttpResponse::InternalServerError().json(serde_json::json!({"message": "Failed to connect to Redis"}))
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
     }
 }

@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 use redis::{Client, RedisResult};
+=======
+use redis::{Client, Commands, RedisResult, AsyncCommands};
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use serde_json::Value;
 use tracing::{info, error};
 use std::sync::Arc;
@@ -128,4 +132,7 @@ impl RedisPublisher {
 
 
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213

@@ -1,6 +1,10 @@
 use lapin::{options::*, types::FieldTable, Connection, ConnectionProperties, BasicProperties};
 use serde_json::Value;
+<<<<<<< HEAD
 use tracing::info;
+=======
+use tracing::{info, error};
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use std::sync::Arc;
 use tokio::sync::Mutex;
 

@@ -1,6 +1,10 @@
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
+<<<<<<< HEAD
 use tenant_management::auth;
+=======
+use platform::auth;
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -55,7 +59,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     redis::cmd("SET")
         .arg(&redis_key)
         .arg(record.to_string())
+<<<<<<< HEAD
         .query_async::<_, ()>(&mut redis_conn)
+=======
+        .query_async(&mut redis_conn)
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
         .await?;
 
     println!("🎉 SEED COMPLETE! Internal Microservices can now use this key:");

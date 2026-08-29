@@ -12,6 +12,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/{tenant_id}/keys", web::get().to(handlers::list_api_keys))
             .route("/{tenant_id}/keys", web::post().to(handlers::generate_api_key))
             .route("/{tenant_id}/keys/{key_id}", web::delete().to(handlers::revoke_api_key))
+            .route("/fields", web::post().to(handlers::create_custom_field))
+            .route("/fields/{entity_type}", web::get().to(handlers::get_custom_fields))
     )
     .route("/health", web::get().to(handlers::health));
 }

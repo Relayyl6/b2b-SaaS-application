@@ -30,7 +30,9 @@ use models::*;
         handlers::list_api_keys,
         handlers::generate_api_key,
         handlers::revoke_api_key,
-        handlers::health
+        handlers::health,
+        handlers::create_custom_field,
+        handlers::get_custom_fields
     ),
     components(
         schemas(
@@ -41,6 +43,7 @@ use models::*;
             ApiKey,
             ApiKeyResponse,
             CreateTenantRequest,
+            CreateCustomFieldRequest,
             UpdateTenantRequest,
             GenerateKeyRequest,
             GenerateKeyResponse,

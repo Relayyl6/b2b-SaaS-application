@@ -102,7 +102,12 @@ async fn main() -> std::io::Result<()> {
     tracing::info!("Analytics Service listening on 0.0.0.0:{}", port);
 
     let jwt_secret = env::var("SECRET").unwrap_or_else(|_| "something".to_string());
+<<<<<<< HEAD
     let middleware = TenantAuthMiddleware::with_redis(redis_client.get_ref().clone());
+=======
+    let middleware = TenantAuthMiddleware::with_redis(redis_client.get_ref().clone())
+        ;
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
 
     let _ = HttpServer::new(move || {
         App::new()

@@ -10,8 +10,11 @@ use supplier_management::rabbit_pubs::RabbitMQPublisher;
 use supplier_management::redis_subs::RedisSubscriber;
 use supplier_management::worker::webhook::WebhookRetryWorker;
 use supplier_management::handlers;
+<<<<<<< HEAD
 use supplier_management::promotions;
 use supplier_management::marketplace;
+=======
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use supplier_management::events::EventPublisher;
 
 #[actix_web::main]
@@ -102,8 +105,11 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(pool.clone()))
             .app_data(web::Data::new(repo.clone()))
             .app_data(web::Data::new(EventPublisher::new()))
+<<<<<<< HEAD
             .configure(promotions::configure)
             .configure(marketplace::configure)
+=======
+>>>>>>> eac663331d34137c4223482489047e4a77fa5213
             .service(
                 web::scope("/api/v1/suppliers")
                     // Supplier CRUD
@@ -151,3 +157,4 @@ async fn main() -> std::io::Result<()> {
 
     Ok(())
 }
+

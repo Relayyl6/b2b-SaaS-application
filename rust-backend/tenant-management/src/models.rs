@@ -177,3 +177,11 @@ pub struct HealthResponse {
     pub service: String,
     pub version: String,
 }
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CreateCustomFieldRequest {
+    pub entity_type: String,
+    pub field_name: String,
+    pub field_type: String,
+    pub is_required: bool,
+}
