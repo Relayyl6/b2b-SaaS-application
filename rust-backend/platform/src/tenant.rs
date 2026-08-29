@@ -25,6 +25,36 @@ impl PricingTier {
             PricingTier::Enterprise => u64::MAX,
         }
     }
+
+    pub fn max_users(&self) -> i64 {
+        match self {
+            PricingTier::Free => 3,
+            PricingTier::Growth => 25,
+            PricingTier::Enterprise => i64::MAX,
+        }
+    }
+
+    pub fn max_products(&self) -> i64 {
+        match self {
+            PricingTier::Free => 50,
+            PricingTier::Growth => 5_000,
+            PricingTier::Enterprise => i64::MAX,
+        }
+    }
+
+    pub fn can_use_multi_currency(&self) -> bool {
+        match self {
+            PricingTier::Free => false,
+            _ => true,
+        }
+    }
+
+    pub fn can_use_advanced_webhooks(&self) -> bool {
+        match self {
+            PricingTier::Free => false,
+            _ => true,
+        }
+    }
 }
 
 impl fmt::Display for PricingTier {

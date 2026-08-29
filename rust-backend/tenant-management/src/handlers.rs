@@ -67,7 +67,7 @@ pub async fn get_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPoo
 pub async fn list_tenants(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, query: web::Query<serde_json::Value>) -> Result<impl Responder, crate::errors::TenantError> {
     let offset = query.get("offset").and_then(|v| v.as_i64()).unwrap_or(0);
     let limit = query.get("limit").and_then(|v| v.as_i64()).unwrap_or(20).min(100);
-    match repo.list_tenants(&pool, offset, limit).await {
+        match repo.list_tenants(&pool, offset, limit).await {
         Ok(tenants) => {
             let trs: Vec<TenantResponse> = tenants.into_iter().map(TenantResponse::from).collect();
             Ok(HttpResponse::Ok().json(ListTenantsResponse { total: trs.len() as i64, tenants: trs, offset, limit }))
@@ -84,16 +84,33 @@ pub async fn list_tenants(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgP
     responses((status = 200, description = "Tenant updated successfully", body = TenantResponse)),
     security(("BearerAuth" = []), ("ApiKeyAuth" = []))
 )]
-pub async fn update_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, publisher: web::Data<platform::streams::StreamPublisher>, path: web::Path<Uuid>, req: web::Json<UpdateTenantRequest>) -> Result<impl Responder, crate::errors::TenantError> {
+pub async fn update_tenant(
+    ctx: web::ReqData<platform::tenant::TenantContext>,
+    repo: web::Data<TenantRepo>, 
+    pool: web::Data<sqlx::PgPool>, 
+    publisher: web::Data<platform::streams::StreamPublisher>, 
+    path: web::Path<Uuid>, 
+    req: web::Json<UpdateTenantRequest>
+) -> Result<impl Responder, crate::errors::TenantError> {
     let tenant_id = path.into_inner();
     let current = match repo.get_tenant_by_id(&pool, &tenant_id).await {
         Ok(Some(t)) => t,
         _ => return Err(crate::errors::TenantError::NotFound),
     };
     let mut config: TenantConfig = serde_json::from_value(current.config).unwrap_or(TenantConfig { stripe_connect_id: None, payment_config: None, feature_flags: None, ip_allowlist: None, webhook_timeout_ms: None, max_webhook_retries: None, rate_limit_requests: None, rate_limit_window_seconds: None });
+    
     if let Some(new_config) = &req.config {
         if let Some(stripe_id) = &new_config.stripe_connect_id { config.stripe_connect_id = Some(stripe_id.clone()); }
         if let Some(payment) = &new_config.payment_config { config.payment_config = Some(payment.clone()); }
+        if let Some(flags) = &new_config.feature_flags {
+            if flags.enable_webhooks && !ctx.tier.can_use_advanced_webhooks() {
+                return Err(crate::errors::TenantError::Validation(format!("Webhooks are not available on the {} tier.", ctx.tier)));
+            }
+            if flags.enable_multi_currency.unwrap_or(false) && !ctx.tier.can_use_multi_currency() {
+                return Err(crate::errors::TenantError::Validation(format!("Multi-currency is not available on the {} tier.", ctx.tier)));
+            }
+            config.feature_flags = Some(flags.clone());
+        }
     }
     match repo.update_tenant(&pool, &tenant_id, req.name.clone(), req.slug.clone(), config).await {
         Ok(Some(tenant)) => { let _ = events::publish_tenant_updated(&pool, &tenant, &publisher).await; Ok(HttpResponse::Ok().json(TenantResponse::from(tenant))) }
@@ -266,4 +283,6 @@ pub async fn get_custom_fields(
 
     Ok(HttpResponse::Ok().json(fields))
 }
+
+
 

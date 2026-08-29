@@ -62,6 +62,19 @@ pub async fn create_product(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    // ENFORCE PRICING TIER LIMITS: Max Products
+    let current_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+
+    if current_count.0 >= tenant.tier.max_products() {
+        return HttpResponse::PaymentRequired().json(serde_json::json!({
+            "error": "tier_limit_reached",
+            "message": format!("Your {} tier limits you to {} products. Please upgrade your plan to add more catalog items.", tenant.tier, tenant.tier.max_products())
+        }));
+    }
+
     match repo.create_product(&mut tx, &req).await {
         Ok(mut product) => {
             tx.commit().await.unwrap();
