@@ -1,6 +1,9 @@
+pub mod events;
+pub mod errors;
 mod db;
 mod dlq_pub;
 mod handlers;
+mod routes;
 mod models;
 mod provider;
 mod redis_sub;
@@ -99,46 +102,9 @@ async fn main() -> std::io::Result<()> {
             .app_data(db_router.clone())
             .app_data(provider.clone())
             .app_data(redis_client.clone())
-            .route("/health", web::get().to(handlers::health))
-            .route("/metrics", web::get().to(metrics::metrics_handler))
-            .route(
-                "/notifications",
-                web::post().to(handlers::create_notification),
-            )
-            .route(
-                "/notifications",
-                web::get().to(handlers::list_notifications),
-            )
-            .route(
-                "/notifications/{id}",
-                web::get().to(handlers::get_notification),
-            )
-            .route(
-                "/notifications/{id}/read",
-                web::put().to(handlers::mark_notification_read),
-            )
-            .route(
-                "/notification-devices",
-                web::post().to(handlers::register_device),
-            )
-            .route(
-                "/notification-devices/user/{user_id}",
-                web::get().to(handlers::list_user_devices),
-            )
-            .route(
-                "/notification-devices/{id}",
-                web::delete().to(handlers::disable_device),
-            )
-            .route(
-                "/notification-preferences/user/{user_id}",
-                web::get().to(handlers::get_preferences),
-            )
-            .route(
-                "/notification-preferences/user/{user_id}",
-                web::put().to(handlers::update_preferences),
-            )
+            .configure(routes::configure)
     })
-    .bind(format!("0.0.0.0:{port}"))?
+    .bind(format!("0.0.0.0:{}", port))?
     .run()
     .await
 }

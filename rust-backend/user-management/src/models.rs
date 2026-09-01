@@ -14,6 +14,7 @@ pub struct Users {
     pub role: UserRole,
     pub is_active: bool,
     pub email_verified: bool,
+    pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -32,6 +33,7 @@ pub struct SignUpRequest {
     pub password: String,
     pub full_name: String,
     pub invite_token: Option<String>,
+    pub metadata: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
@@ -41,6 +43,7 @@ pub struct InviteUserRequest {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[derive(utoipa::ToSchema)]
 pub struct InvitePayload {
     pub email: String,
     pub role: UserRole,
@@ -89,6 +92,7 @@ pub struct UpdateUserRequest {
     pub password: Option<String>,
     pub role: Option<UserRole>,
     pub is_active: Option<bool>,
+    pub metadata: Option<serde_json::Value>,
 }
 
 #[allow(dead_code)] // used by delete_user handler via JSON deserialisation

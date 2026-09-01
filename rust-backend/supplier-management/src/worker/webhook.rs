@@ -61,11 +61,7 @@ impl WebhookRetryWorker {
         for row in retries {
             let id: uuid::Uuid = row.get("id");
             let webhook_id: uuid::Uuid = row.get("webhook_id");
-<<<<<<< HEAD
             let _supplier_id: uuid::Uuid = row.get("supplier_id");
-=======
-            let supplier_id: uuid::Uuid = row.get("supplier_id");
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
             let event_type: String = row.get("event_type");
             let payload: serde_json::Value = row.get("payload");
             let attempts: i32 = row.get("attempts");

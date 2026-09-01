@@ -89,3 +89,15 @@ pub struct AnalyticsRequestBody {
     // Additional dynamic filters
     pub filters: Option<HashMap<String, String>>,
 }
+
+impl Event {
+    pub fn new(mut data: AnalyticsEvent) -> Result<Self, String> {
+        Ok(Self {
+            id: Some(uuid::Uuid::new_v4()),
+            tenant_id: data.tenant_id,
+            event_type: data.event_type.clone(),
+            event_timestamp: data.timestamp,
+            data: serde_json::to_value(data).unwrap_or(serde_json::json!({})),
+        })
+    }
+}

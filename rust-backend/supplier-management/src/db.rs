@@ -9,11 +9,7 @@ use crate::error::SupplierError;
 
 #[derive(Clone)]
 pub struct SupplierRepo {
-<<<<<<< HEAD
     #[allow(dead_code)] pool: PgPool,
-=======
-    pool: PgPool,
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 }
 
 impl SupplierRepo {
@@ -1320,7 +1316,4 @@ impl SupplierRepo {
 
 
 
-<<<<<<< HEAD
 
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213

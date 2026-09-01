@@ -19,6 +19,7 @@ pub struct Product {
     pub low_stock_threshold: i32,
     pub sku: Option<String>,
     pub variants: Option<serde_json::Value>,
+    pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
@@ -62,6 +63,7 @@ pub struct CreateProductRequest {
     pub low_stock_threshold: Option<i32>, // <- new
     pub sku: Option<String>,
     pub variants: Option<serde_json::Value>,
+    pub metadata: Option<serde_json::Value>,
 }
 
 #[allow(dead_code)]
@@ -79,6 +81,7 @@ pub struct UpdateProductRequest {
     pub low_stock_threshold: Option<i32>,
     pub sku: Option<String>,
     pub variants: Option<serde_json::Value>,
+    pub metadata: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

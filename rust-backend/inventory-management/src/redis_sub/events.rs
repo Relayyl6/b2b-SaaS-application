@@ -231,11 +231,7 @@ pub async fn reserve_stock_from_order(
         }
     }
 
-<<<<<<< HEAD
-    if !can_fulfill {
-=======
     if !is_dropship && available < qty_requested {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
         tx.rollback().await?;
         let reject_event = ProductEvent {
             tenant_id: event.tenant_id.or(Some(event.supplier_id)),
@@ -539,7 +535,3 @@ mod tests {
     }
 }
 
-<<<<<<< HEAD
-
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213

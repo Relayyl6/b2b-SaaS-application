@@ -33,3 +33,41 @@ The administration UI follows a dual-register design philosophy:
 2. **Day-30 operations**: A high-density, dark-mode-first operator environment emphasizing speed, bulk actions, and deep financial data trust (modeled after Stripe and Shopify Polaris).
 
 For more detailed design principles and UI instructions, refer to `AGENTS.md` and `CLAUDE.md`.
+
+## Pricing Tiers: Free vs Growth vs Enterprise
+
+The CaaS platform enforces strict multi-tenant boundaries and dynamically assigns resources based on the tenant's subscribed tier:
+
+### 1. Free Tier
+- **Database Architecture:** Uses the **Shared PostgreSQL Connection Pool**. All Free tier merchants reside in the shared physical database schema, isolated entirely via Row-Level Security (RLS) and logical 	enant_id application segregation.
+- **Rate Limits (Redis):** Heavily throttled via the RateLimiterMiddleware.
+- **Custom Metadata (Configurable Fields):** Basic scalar type validation (string, integer, oolean) for custom fields.
+- **Support:** Community support only.
+
+### 2. Growth Tier
+- **Database Architecture:** Still utilizes the **Shared PostgreSQL Connection Pool** with RLS isolation.
+- **Rate Limits (Redis):** Relaxed rate limits allowing higher API throughput for high-volume sales days.
+- **Custom Metadata (Configurable Fields):** Full advanced validation support including regex constraint matching, enums, IP addresses, datetimes, and complex schema validation.
+- **Analytics:** Access to the nalytics service with wider time-windows for data aggregation.
+
+### 3. Enterprise Tier
+- **Database Architecture:** Uses an **Isolated PostgreSQL Connection Pool**. Enterprise tenants receive physically isolated database infrastructure with dedicated connection strings routed dynamically by the DynamicPoolRouter. This ensures absolute compliance, data sovereignty, and prevents noisy-neighbor problems.
+- **Rate Limits (Redis):** Custom, high-capacity SLA limits tailored to the organization.
+- **Integrations:** Access to premium webhook event streams (via supplier-management and 	enant-management), custom SAML/SSO integration, and fully white-labeled domains.
+- **Dedicated Infrastructure:** Independent microservice scaling nodes can be logically partitioned via Kubernetes if required.
+
+## Hardcoded Feature Limits (Enforced in Code)
+
+The backend natively enforces feature availability, rate limiting, and capacity constraints across three strictly separated tiers:
+
+*   **Free Tier**: Geared towards small-scale merchants exploring the platform.
+    *   **Constraints**: Strictly limited to 100 monthly requests, a maximum of 3 staff users, and a catalog limit of 50 products. 
+    *   **Features**: Excludes advanced capabilities like Multi-currency pricing and Advanced Webhooks.
+*   **Growth Tier**: Designed for scaling businesses with complex operational needs.
+    *   **Constraints**: Increased limits of 10,000 monthly requests, up to 25 staff users, and a catalog limit of 5,000 products.
+    *   **Features**: Includes full access to Advanced Webhooks (supplier webhooks) and Multi-currency support.
+*   **Enterprise Tier**: Enterprise-grade infrastructure for high-volume, global operations.
+    *   **Constraints**: Unlimited requests, users, and products (enforced as u64::MAX / i64::MAX).
+    *   **Features**: Access to all advanced capabilities, plus custom Service Level Indicators (SLIs).
+
+*Note: The enforcement of these limits is baked directly into the route handlers of the microservices (e.g., `product-catalog` strictly rejects product creation requests when a tenant hits their `max_products` threshold, and `supplier-management` intercepts advanced webhook setup attempts for Free-tier tenants).*

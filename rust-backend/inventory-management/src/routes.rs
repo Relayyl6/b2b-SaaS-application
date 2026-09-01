@@ -2,6 +2,7 @@ use actix_web::web;
 use crate::handlers;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.route("/health", web::get().to(crate::handlers::health));
     cfg.route("/metrics", web::get().to(platform::metrics::metrics_handler))
         .route("/inventory", web::post().to(handlers::create_inventory))
         .route(

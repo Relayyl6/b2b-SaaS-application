@@ -675,10 +675,7 @@ mod tests {
 }
 
 
-<<<<<<< HEAD
 #[allow(dead_code)]
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub fn configure(cfg: &mut actix_web::web::ServiceConfig) {
     cfg.service(create_order);
     cfg.service(get_order);

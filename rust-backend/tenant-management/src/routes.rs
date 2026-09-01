@@ -15,5 +15,6 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/fields", web::post().to(handlers::create_custom_field))
             .route("/fields/{entity_type}", web::get().to(handlers::get_custom_fields))
     )
-    .route("/health", web::get().to(handlers::health));
+    .route("/health", web::get().to(handlers::health))
+    .route("/metrics", web::get().to(platform::metrics::metrics_handler));
 }

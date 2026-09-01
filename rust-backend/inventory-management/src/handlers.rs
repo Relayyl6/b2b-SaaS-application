@@ -333,3 +333,8 @@ mod tests {
         assert!(true);
     }
 }
+
+
+pub async fn health() -> actix_web::HttpResponse {
+    actix_web::HttpResponse::Ok().json(serde_json::json!({"status": "healthy"}))
+}

@@ -84,7 +84,17 @@ async fn main() -> std::io::Result<()> {
     let stream_publisher = platform::streams::StreamPublisher::new(&redis_url).unwrap_or_else(|_| platform::streams::StreamPublisher::noop());
     let repo = web::Data::new(db::TenantRepo::new());
 
+    let pool_clone = pool.clone();
+    actix_web::rt::spawn(async move {
+        if let Err(e) = tenant_management::redis_sub::listen_to_events(pool_clone).await {
+            tracing::error!("Redis listener failed: {}", e);
+        }
+    });
+
+
+
     HttpServer::new(move || {
+
         App::new()
             .service(
                 SwaggerUi::new("/swagger-ui/{_:.*}")
@@ -95,8 +105,6 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(stream_publisher.clone()))
             .configure(integrations::configure)
             .configure(audit::configure)
-            .route("/health", web::get().to(handlers::health))
-            .route("/metrics", web::get().to(metrics::metrics_handler))
             .configure(routes::configure)
     })
     .bind(format!("0.0.0.0:{}", port))?

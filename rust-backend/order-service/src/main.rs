@@ -1,3 +1,5 @@
+pub mod events;
+pub mod errors;
 use actix_web::{web, App, HttpServer};
 
 mod db;

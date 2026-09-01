@@ -13,3 +13,4 @@ pub mod health;
 pub mod scheduler;
 pub mod websocket;
 pub mod metadata;
+pub mod rabbitmq;

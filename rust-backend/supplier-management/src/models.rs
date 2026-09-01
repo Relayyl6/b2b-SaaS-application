@@ -1,8 +1,5 @@
 use serde::{Deserialize, Serialize};
-<<<<<<< HEAD
 use utoipa::ToSchema;
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use sqlx::FromRow;
 use uuid::Uuid;
 use chrono::{DateTime, Utc};
@@ -215,11 +212,7 @@ pub struct RentalPolicy {
 // API DTOs (from Handlers)
 // ============================================================================
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct CreateSupplierRequest {
     pub name: String,
     pub email: String,
@@ -229,11 +222,7 @@ pub struct CreateSupplierRequest {
     pub metadata: Option<Value>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct UpdateSupplierRequest {
     pub name: Option<String>,
     pub email: Option<String>,
@@ -243,21 +232,13 @@ pub struct UpdateSupplierRequest {
     pub metadata: Option<Value>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct KycDocumentRequest {
     pub url: String,
     pub document_type: KycDocumentType,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize, Clone, Copy)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum KycDocumentType {
     Passport,
     DrivingLicense,
@@ -266,11 +247,7 @@ pub enum KycDocumentType {
     TaxId,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct KycWebhookRequest {
     pub id: String,
     pub status: String,
@@ -280,32 +257,20 @@ pub struct KycWebhookRequest {
     pub metadata: Option<Value>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct FinancialAccountRequest {
     pub stripe_id: String,
     pub account_type: FinancialAccountType,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum FinancialAccountType {
     Individual,
     Business,
     NonProfit,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct PayoutRulesRequest {
     pub schedule: PayoutSchedule,
     pub minimum_threshold: i64, // in cents
@@ -313,11 +278,7 @@ pub struct PayoutRulesRequest {
     pub method: PayoutMethod,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum PayoutSchedule {
     Daily,
     Weekly { day_of_week: u8 },
@@ -325,32 +286,20 @@ pub enum PayoutSchedule {
     Manual,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum PayoutMethod {
     BankTransfer,
     StripeConnect,
     Manual,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct InventorySyncRequest {
     pub items: Vec<InventoryItem>,
     pub sync_type: InventorySyncType,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct InventoryItem {
     pub product_id: String,
     pub sku: String,
@@ -360,33 +309,21 @@ pub struct InventoryItem {
     pub attributes: Option<Value>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum InventorySyncType {
     Full,
     Incremental,
     Delta,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct InventoryWebhookRequest {
     pub url: String,
     pub events: Vec<InventoryEventType>,
     pub secret: Option<String>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize, Clone, Copy)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum InventoryEventType {
     StockUpdated,
     StockDepleted,
@@ -396,11 +333,7 @@ pub enum InventoryEventType {
     ProductRemoved,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct RegionRequest {
     pub region_code: String,
     pub currency: String,
@@ -409,33 +342,21 @@ pub struct RegionRequest {
     pub shipping_zones: Option<Vec<ShippingZone>>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct ShippingZone {
     pub name: String,
     pub countries: Vec<String>,
     pub rates: Vec<ShippingRate>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct ShippingRate {
     pub name: String,
     pub price: i64,
     pub estimated_days: u8,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct GeospatialSearchRequest {
     pub latitude: f64,
     pub longitude: f64,
@@ -446,11 +367,7 @@ pub struct GeospatialSearchRequest {
     pub min_rating: Option<f64>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct RentalPoliciesRequest {
     pub cancellation_policy: CancellationPolicy,
     pub deposit_required: bool,
@@ -462,11 +379,7 @@ pub struct RentalPoliciesRequest {
     pub terms: Option<String>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum CancellationPolicy {
     Flexible,
     Moderate,
@@ -474,11 +387,7 @@ pub enum CancellationPolicy {
     SuperStrict,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct DisputeRequest {
     pub reason: String,
     pub description: String,
@@ -488,21 +397,13 @@ pub struct DisputeRequest {
     pub evidence: Option<Vec<DisputeEvidence>>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct DisputeEvidence {
     pub document_url: String,
     pub description: String,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct WebhookRegistrationRequest {
     pub url: String,
     pub events: Vec<WebhookEventType>,
@@ -510,11 +411,7 @@ pub struct WebhookRegistrationRequest {
     pub timeout_seconds: Option<u8>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize, Clone, Copy)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum WebhookEventType {
     SupplierCreated,
     SupplierUpdated,
@@ -531,11 +428,7 @@ pub enum WebhookEventType {
 // Response DTOs
 // ============================================================================
 
-<<<<<<< HEAD
 #[derive(Debug, Serialize, ToSchema)]
-=======
-#[derive(Debug, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct KycStatusResponse {
     pub supplier_id: Uuid,
     pub status: KycStatus,
@@ -543,33 +436,21 @@ pub struct KycStatusResponse {
     pub documents: Vec<KycDocumentInfo>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Serialize, ToSchema)]
-=======
-#[derive(Debug, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct KycDocumentInfo {
     pub document_type: KycDocumentType,
     pub uploaded_at: DateTime<Utc>,
     pub status: KycDocumentStatus,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Serialize, ToSchema)]
-=======
-#[derive(Debug, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub enum KycDocumentStatus {
     Pending,
     Verified,
     Rejected { reason: String },
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Serialize, ToSchema)]
-=======
-#[derive(Debug, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct WebhookRegistrationResponse {
     pub supplier_id: Uuid,
     pub url: String,
@@ -577,11 +458,7 @@ pub struct WebhookRegistrationResponse {
     pub events: Vec<WebhookEventType>,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Serialize, ToSchema)]
-=======
-#[derive(Debug, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct GeospatialSearchResult {
     pub supplier_id: Uuid,
     pub name: String,
@@ -591,11 +468,7 @@ pub struct GeospatialSearchResult {
     pub location: GeoPoint,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Serialize, ToSchema)]
-=======
-#[derive(Debug, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct InventoryWebhookResponse {
     pub supplier_id: Uuid,
     pub webhook_id: Uuid,
@@ -604,11 +477,7 @@ pub struct InventoryWebhookResponse {
     pub secret: String,
 }
 
-<<<<<<< HEAD
 #[derive(Debug, Serialize, ToSchema)]
-=======
-#[derive(Debug, Serialize)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct DisputeResponse {
     pub dispute_id: Uuid,
     pub supplier_id: Uuid,
@@ -620,11 +489,7 @@ pub struct DisputeResponse {
 // GeoPoint Type
 // ============================================================================
 
-<<<<<<< HEAD
 #[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
-=======
-#[derive(Debug, Deserialize, Serialize, Clone)]
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub struct GeoPoint {
     pub latitude: f64,
     pub longitude: f64,
@@ -672,7 +537,4 @@ impl GeoPoint {
 
 
 
-<<<<<<< HEAD
 
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213

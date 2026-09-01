@@ -4360,7 +4360,4 @@ use serde::{Deserialize, Serialize};
 // TypeScript SDK example
 //   const result = await client.growth.distributeTicket({ eventId: "123" });
 // --- End Payload ---
-<<<<<<< HEAD
-=======
 
->>>>>>> eac663331d34137c4223482489047e4a77fa5213

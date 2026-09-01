@@ -124,12 +124,18 @@ pub struct GenerateKeyRequest {
     pub name: String,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    pub key_type: String,
+    pub environment: String,
+    pub tenant_id: Uuid,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GenerateKeyResponse {
     pub api_key: ApiKeyResponse,
     pub plaintext_key: String,
+    pub prefix: String,
+    pub key_type: String,
+    pub environment: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

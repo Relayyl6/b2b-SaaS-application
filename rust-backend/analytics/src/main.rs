@@ -1,5 +1,7 @@
+pub mod errors;
 mod events;
 mod handlers;
+mod routes;
 mod models;
 mod publisher;
 mod tests;
@@ -102,12 +104,7 @@ async fn main() -> std::io::Result<()> {
     tracing::info!("Analytics Service listening on 0.0.0.0:{}", port);
 
     let jwt_secret = env::var("SECRET").unwrap_or_else(|_| "something".to_string());
-<<<<<<< HEAD
     let middleware = TenantAuthMiddleware::with_redis(redis_client.get_ref().clone());
-=======
-    let middleware = TenantAuthMiddleware::with_redis(redis_client.get_ref().clone())
-        ;
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 
     let _ = HttpServer::new(move || {
         App::new()
@@ -123,9 +120,7 @@ async fn main() -> std::io::Result<()> {
             .wrap(middleware.clone())
             .configure(analytics::reporting::configure)
             .configure(analytics::recommendations::configure)
-            .route("/health", web::get().to(handlers::health))
-            .route("/analytics", web::get().to(handlers::get_analytics))
-            .route("/analytics", web::post().to(handlers::post_analytics))
+            .configure(routes::configure)
     })
     .bind(format!("0.0.0.0:{}", port))?
     .run()

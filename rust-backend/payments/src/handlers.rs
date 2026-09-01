@@ -363,12 +363,48 @@ pub async fn transfer_payment_endpoint(
 }
 
 #[utoipa::path(
+    post,
+    path = "/webhooks/billing",
+    request_body = serde_json::Value,
+    responses((status = 200, description = "Webhook received"))
+)]
+pub async fn tenant_billing_webhook(
+    publisher: web::Data<StreamPublisher>,
+    body: web::Json<serde_json::Value>,
+) -> impl Responder {
+    let payload = body.into_inner();
+    // Simulate parsing a Stripe customer.subscription.updated webhook
+    if let Some(tenant_id_str) = payload.get("tenant_id").and_then(|v| v.as_str()) {
+        if let Some(new_tier_str) = payload.get("new_tier").and_then(|v| v.as_str()) {
+            if let Ok(tenant_id) = uuid::Uuid::parse_str(tenant_id_str) {
+                let event_payload = serde_json::json!({
+                    "tenant_id": tenant_id,
+                    "new_tier": new_tier_str
+                });
+                
+                // Enterprise-grade delivery: Publish to RabbitMQ Instead of Redis Streams
+                let rabbit_url = std::env::var("RABBITMQ_URL").unwrap_or_else(|_| "amqp://guest:guest@localhost:5672".to_string());
+                if let Ok(rabbit) = platform::rabbitmq::RabbitMQPublisher::new(&rabbit_url, "billing-exchange", "tenant.subscription.updated").await {
+                    let _ = rabbit.publish("tenant.subscription.updated", &event_payload).await;
+                } else {
+                    tracing::error!("Failed to connect to RabbitMQ for billing webhook!");
+                }
+                return actix_web::HttpResponse::Ok().json(serde_json::json!({ "status": "event_published" }));
+            }
+        }
+    }
+    actix_web::HttpResponse::BadRequest().body("Missing tenant_id or new_tier in mock payload")
+}
+
+#[utoipa::path(
     get,
     path = "/health",
     responses(
         (status = 200, description = "Health check OK")
     )
 )]
+
+
 pub async fn health() -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({"status":"ok","service":"payments"}))
 }

@@ -1,15 +1,8 @@
 use serde_json::Value;
-<<<<<<< HEAD
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 use chrono::Utc;
 use crate::models::OutboxEvent;
-=======
-use sqlx::{PgPool, Postgres, Transaction, FromRow};
-use uuid::Uuid;
-use chrono::{DateTime, Utc};
-use crate::models::{OutboxEvent, OutboxStatus};
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 
 pub struct OutboxService {
     pool: PgPool,

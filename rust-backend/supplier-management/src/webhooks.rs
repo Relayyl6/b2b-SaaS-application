@@ -1,10 +1,6 @@
 use serde_json::Value;
 use uuid::Uuid;
-<<<<<<< HEAD
 use chrono::Utc;
-=======
-use chrono::{DateTime, Utc};
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use crate::models::{WebhookConfig, WebhookDelivery, WebhookDeliveryStatus};
 
 pub struct WebhookRegistry {
@@ -26,7 +22,6 @@ impl WebhookRegistry {
         let id = Uuid::new_v4();
         let now = Utc::now();
 
-<<<<<<< HEAD
         let events_json = serde_json::to_value(&events).unwrap_or(serde_json::json!([]));
         
         sqlx::query(
@@ -43,9 +38,6 @@ impl WebhookRegistry {
         .execute(&self.pool)
         .await?;
 
-=======
-        // In production: INSERT INTO webhook_configs ...
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
         Ok(WebhookConfig {
             id,
             supplier_id,
@@ -82,8 +74,5 @@ impl WebhookRegistry {
         })
     }
 }
-<<<<<<< HEAD
 
 
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213

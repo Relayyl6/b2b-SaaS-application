@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+thiserror = "1.0"
 actix-web.workspace = true
 tokio.workspace = true
 platform.workspace = true

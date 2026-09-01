@@ -1,6 +1,7 @@
 mod db;
 mod handlers;
 mod models;
+mod routes;
 mod redis_sub;
 mod stripe;
 
@@ -108,42 +109,9 @@ async fn main() -> std::io::Result<()> {
             .app_data(db_router.clone())
             .app_data(publisher.clone())
             .app_data(redis_client.clone())
-            .route("/health", web::get().to(handlers::health))
-            .route("/metrics", web::get().to(metrics::metrics_handler))
-            .route(
-                "/payments/webhooks",
-                web::post().to(handlers::payment_webhook),
-            )
-            .service(
-                web::scope("")
-                    .wrap(TenantAuthMiddleware::with_redis(redis_raw_client.clone()))
-                    .route(
-                        "/payments/intents",
-                        web::post().to(handlers::create_payment_intent),
-                    )
-                    .route(
-                        "/payments/intents/{id}",
-                        web::get().to(handlers::get_payment_intent),
-                    )
-                    .route(
-                        "/payments/intents/{id}/succeed",
-                        web::post().to(handlers::mark_payment_succeeded),
-                    )
-                    .route(
-                        "/payments/intents/{id}/fail",
-                        web::post().to(handlers::mark_payment_failed),
-                    )
-                    .route(
-                        "/payments/intents/{id}/refund",
-                        web::post().to(handlers::refund_payment_endpoint),
-                    )
-                    .route(
-                        "/payments/intents/{id}/transfer",
-                        web::post().to(handlers::transfer_payment_endpoint),
-                    ),
-            )
+            .configure(routes::configure)
     })
-    .bind(format!("0.0.0.0:{port}"))?
+    .bind(format!("0.0.0.0:{}", port))?
     .run()
     .await
 }

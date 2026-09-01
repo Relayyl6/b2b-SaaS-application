@@ -1,8 +1,4 @@
 use serde_json::Value;
-<<<<<<< HEAD
-=======
-use chrono::Utc;
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use std::sync::Arc;
 
 use tracing::{info, error};

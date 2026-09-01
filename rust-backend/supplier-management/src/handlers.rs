@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 use actix_web::{HttpRequest, 
-=======
-use actix_web::{
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     error::{ErrorBadRequest, ErrorConflict, ErrorInternalServerError, ErrorNotFound},
     web, HttpResponse, Responder,
 };
@@ -13,11 +9,8 @@ use uuid::Uuid;
 use chrono::{DateTime, Utc};
 
 use platform::metrics::inc_event;
-<<<<<<< HEAD
 use platform::tenant::TenantContext;
 use actix_web::HttpMessage;
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use tracing::{error, info, warn};
 
 use crate::db::SupplierRepo;
@@ -175,7 +168,6 @@ async fn commit_transaction(
     tx: Transaction<'_, Postgres>,
 ) -> Result<(), actix_web::Error> {
     tx.commit()
-<<<<<<< HEAD
         .await
         .map_err(|e| {
             record_error("commit_transaction", &e.to_string());
@@ -280,6 +272,17 @@ pub async fn get_supplier(
     pool: web::Data<PgPool>,
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
+        // --- Enforce Tier Limits ---
+    let tenant_ctx = req.extensions().get::<platform::tenant::TenantContext>().cloned();
+    if let Some(ctx) = tenant_ctx {
+        if !ctx.tier.can_use_advanced_webhooks() {
+            return Ok(actix_web::HttpResponse::Forbidden().json(serde_json::json!({
+                "error": format!("Advanced webhooks are not available on the {} tier. Please upgrade to Growth or Enterprise.", ctx.tier)
+            })));
+        }
+    }
+    // ---------------------------
+
     let supplier_id = path.into_inner();
 
     let mut tx = pool
@@ -633,413 +636,6 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
         if item.quantity < 0 || item.price < 0 { return Err(ErrorBadRequest(json!({ "error": "validation_error" }))); }
     }
     
-=======
-        .await
-        .map_err(|e| {
-            record_error("commit_transaction", &e.to_string());
-            ErrorInternalServerError(json!({
-                "error": "database_error",
-                "message": "Failed to commit transaction"
-            }))
-        })
-}
-
-fn internal_error(operation: &'static str, message: &str) -> actix_web::Error {
-    record_failure(operation);
-    record_error(operation, message);
-    
-    ErrorInternalServerError(json!({
-        "error": "internal_server_error",
-        "message": "Supplier operation could not be completed"
-    }))
-}
-
-// ============================================================================
-// Supplier Lifecycle Handlers
-// ============================================================================
-
-/// Create a new supplier with full validation
-pub async fn create_supplier(
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-    payload: web::Json<CreateSupplierRequest>,
-) -> Result<impl Responder, actix_web::Error> {
-    let name = validate_non_empty(&payload.name, "name")?;
-    let email = validate_email(&payload.email)?;
-    
-    if let Some(ref phone) = payload.phone {
-        validate_non_empty(phone, "phone")?;
-    }
-    
-    if let Some(ref location) = payload.location {
-        location.validate()?;
-    }
-
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| internal_error("create_supplier", &e.to_string()))?;
-
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    // Build the supplier data
-    let mut supplier_data = json!({
-        "name": name,
-        "email": email,
-    });
-
-    if let Some(phone) = &payload.phone {
-        supplier_data["phone"] = json!(phone);
-    }
-    if let Some(address) = &payload.address {
-        supplier_data["address"] = address.clone();
-    }
-    if let Some(location) = &payload.location {
-        supplier_data["location"] = json!({
-            "latitude": location.latitude,
-            "longitude": location.longitude,
-        });
-    }
-    if let Some(metadata) = &payload.metadata {
-        supplier_data["metadata"] = metadata.clone();
-    }
-
-    let supplier = match repo.create_raw(&mut tx, &supplier_data).await {
-        Ok(supplier) => supplier,
-        Err(e) => {
-            record_failure("create_supplier");
-            record_error("create_supplier", &e.to_string());
-            return Err(internal_error("create_supplier", "Failed to create supplier"));
-        }
-    };
-
-    commit_transaction(tx).await?;
-
-    record_success("create_supplier");
-
-    // Publish domain event
-    let _ = event_publisher.publish(
-        "supplier.created",
-        json!({
-            "supplier_id": supplier.id,
-            "name": name,
-            "email": email,
-        }),
-    ).await;
-
-    Ok(HttpResponse::Created().json(supplier))
-}
-
-/// Retrieve a supplier by ID with caching headers
-pub async fn get_supplier(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| internal_error("get_supplier", &e.to_string()))?;
-
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    let supplier = match repo.get(&mut tx, supplier_id).await {
-        Ok(supplier) => supplier,
-        Err(_) => {
-            return Err(ErrorNotFound(json!({
-                "error": "supplier_not_found",
-                "supplier_id": supplier_id
-            })));
-        }
-    };
-
-    let _ = tx.rollback().await;
-    record_success("get_supplier");
-
-    Ok(HttpResponse::Ok()
-        .insert_header(("Cache-Control", "max-age=60"))
-        .json(supplier))
-}
-
-/// Update an existing supplier with partial update support
-pub async fn update_supplier(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-    payload: web::Json<UpdateSupplierRequest>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| internal_error("update_supplier", &e.to_string()))?;
-
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    let _existing = match repo.get(&mut tx, supplier_id).await {
-        Ok(supplier) => supplier,
-        Err(_) => {
-            return Err(ErrorNotFound(json!({
-                "error": "supplier_not_found",
-                "supplier_id": supplier_id
-            })));
-        }
-    };
-
-    let mut update_data = json!({});
-    if let Some(name) = &payload.name { update_data["name"] = json!(validate_non_empty(name, "name")?); }
-    if let Some(email) = &payload.email { update_data["email"] = json!(validate_email(email)?); }
-    if let Some(phone) = &payload.phone { update_data["phone"] = json!(validate_non_empty(phone, "phone")?); }
-    if let Some(address) = &payload.address { update_data["address"] = address.clone(); }
-    if let Some(location) = &payload.location {
-        location.validate()?;
-        update_data["location"] = json!({ "latitude": location.latitude, "longitude": location.longitude });
-    }
-    if let Some(metadata) = &payload.metadata { update_data["metadata"] = metadata.clone(); }
-
-    if update_data.as_object().map(|o| o.is_empty()).unwrap_or(true) {
-        return Err(ErrorBadRequest(json!({ "error": "validation_error", "message": "No fields to update provided" })));
-    }
-
-    match repo.update(&mut tx, supplier_id, &update_data).await {
-        Ok(_) => {}
-        Err(e) => {
-            record_failure("update_supplier");
-            record_error("update_supplier", &e.to_string());
-            return Err(internal_error("update_supplier", "Failed to update supplier"));
-        }
-    }
-
-    commit_transaction(tx).await?;
-    record_success("update_supplier");
-
-    let _ = event_publisher.publish(
-        "supplier.updated",
-        json!({ "supplier_id": supplier_id, "updated_fields": update_data }),
-    ).await;
-
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "message": "Supplier updated successfully" })))
-}
-
-/// Soft-delete a supplier with cascade checks
-pub async fn delete_supplier(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| internal_error("delete_supplier", &e.to_string()))?;
-
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-    match repo.get(&mut tx, supplier_id).await {
-        Ok(_) => {}
-        Err(_) => return Err(ErrorNotFound(json!({ "error": "supplier_not_found" }))),
-    }
-
-    match repo.soft_delete(&mut tx, supplier_id).await {
-        Ok(_) => {}
-        Err(e) => return Err(internal_error("delete_supplier", &e.to_string())),
-    }
-
-    commit_transaction(tx).await?;
-    record_success("delete_supplier");
-
-    let _ = event_publisher.publish("supplier.deleted", json!({ "supplier_id": supplier_id, "deleted_at": Utc::now() })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "message": "Supplier deleted successfully" })))
-}
-
-// ============================================================================
-// KYC Handlers
-// ============================================================================
-
-pub async fn initiate_kyc(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    let mut tx = pool.begin().await.map_err(|e| internal_error("initiate_kyc", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    match repo.get(&mut tx, supplier_id).await {
-        Ok(_) => {}
-        Err(_) => return Err(ErrorNotFound(json!({ "error": "supplier_not_found" }))),
-    }
-
-    match repo.initiate_kyc(&mut tx, supplier_id).await {
-        Ok(_) => {}
-        Err(e) => return Err(internal_error("initiate_kyc", &e.to_string())),
-    }
-
-    commit_transaction(tx).await?;
-    record_success("initiate_kyc");
-
-    let _ = event_publisher.publish("supplier.kyc.initiated", json!({ "supplier_id": supplier_id, "initiated_at": Utc::now() })).await;
-    Ok(HttpResponse::Accepted().json(json!({ "supplier_id": supplier_id, "status": "initiated", "message": "KYC process initiated" })))
-}
-
-pub async fn upload_kyc_documents(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-    payload: web::Json<KycDocumentRequest>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    let url = validate_url(&payload.url, "url", MAX_DOCUMENT_URL_LENGTH)?;
-    let mut tx = pool.begin().await.map_err(|e| internal_error("upload_kyc_documents", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    match repo.get(&mut tx, supplier_id).await { Ok(_) => {}, Err(_) => return Err(ErrorNotFound(json!({ "error": "not_found" }))) }
-    match repo.upload_kyc_documents(&mut tx, supplier_id, &url, "unknown").await { Ok(_) => {}, Err(e) => return Err(internal_error("upload_kyc_documents", &e.to_string())) }
-
-    commit_transaction(tx).await?;
-    record_success("upload_kyc_documents");
-
-    let _ = event_publisher.publish("supplier.kyc.document_uploaded", json!({ "supplier_id": supplier_id, "document_type": payload.document_type })).await;
-    Ok(HttpResponse::Created().json(json!({ "supplier_id": supplier_id, "document_type": payload.document_type, "message": "KYC document uploaded successfully" })))
-}
-
-pub async fn get_kyc_status(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    let mut tx = pool.begin().await.map_err(|e| internal_error("get_kyc_status", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    match repo.get(&mut tx, supplier_id).await {
-        Ok(_) => {},
-        Err(_) => return Err(ErrorNotFound(json!({ "error": "supplier_not_found" })))
-    };
-
-    let _ = tx.rollback().await;
-    record_success("get_kyc_status");
-    let response = KycStatusResponse { supplier_id, status: KycStatus::Pending, verified_at: None, documents: vec![] };
-    Ok(HttpResponse::Ok().json(response))
-}
-
-pub async fn kyc_webhooks(
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-    payload: web::Json<KycWebhookRequest>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = validate_uuid_string(&payload.id)?;
-    let status = validate_non_empty(&payload.status, "status")?;
-    let mut tx = pool.begin().await.map_err(|e| internal_error("kyc_webhooks", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    let resolved_status = match repo.process_kyc_webhook(&mut tx, supplier_id, &status, payload.rejection_reason.as_deref()).await {
-        Ok(status) => status,
-        Err(e) => return Err(ErrorConflict(json!({ "error": "kyc_webhook_processing_failed", "message": e.to_string() })))
-    };
-
-    commit_transaction(tx).await?;
-    record_success("kyc_webhooks");
-
-    let _ = event_publisher.publish("supplier.kyc.resolved", json!({ "supplier_id": supplier_id, "status": resolved_status })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "status": resolved_status, "processed": true })))
-}
-
-// ============================================================================
-// Financial Account Handlers
-// ============================================================================
-
-pub async fn link_financial_account(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-    payload: web::Json<FinancialAccountRequest>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    let stripe_id = validate_non_empty(&payload.stripe_id, "stripe_id")?;
-    if stripe_id.len() > MAX_STRIPE_ID_LENGTH { return Err(ErrorBadRequest(json!({ "error": "validation_error" }))); }
-    
-    let mut tx = pool.begin().await.map_err(|e| internal_error("link_financial_account", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    match repo.get(&mut tx, supplier_id).await { Ok(_) => {}, Err(_) => return Err(ErrorNotFound(json!({ "error": "not_found" }))) }
-    match repo.link_finance(&mut tx, supplier_id, &stripe_id).await { Ok(_) => {}, Err(e) => return Err(internal_error("link_finance", &e.to_string())) }
-
-    commit_transaction(tx).await?;
-    record_success("link_financial_account");
-
-    let _ = event_publisher.publish("supplier.finance.linked", json!({ "supplier_id": supplier_id, "account_type": payload.account_type })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "provider": "stripe", "linked": true })))
-}
-
-pub async fn define_payout_rules(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-    payload: web::Json<PayoutRulesRequest>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    validate_payout_amount(payload.minimum_threshold)?;
-    let mut tx = pool.begin().await.map_err(|e| internal_error("define_payout_rules", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    match repo.get(&mut tx, supplier_id).await { Ok(_) => {}, Err(_) => return Err(ErrorNotFound(json!({ "error": "not_found" }))) }
-
-    let rules_data = json!({ "schedule": payload.schedule, "minimum_threshold": payload.minimum_threshold, "currency": payload.currency, "method": payload.method });
-    match repo.define_payout_rules(&mut tx, supplier_id, &rules_data).await { Ok(_) => {}, Err(e) => return Err(internal_error("define_rules", &e.to_string())) }
-
-    commit_transaction(tx).await?;
-    record_success("define_payout_rules");
-
-    let _ = event_publisher.publish("supplier.payout_rules.updated", json!({ "supplier_id": supplier_id })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "message": "Payout rules updated successfully" })))
-}
-
-pub async fn get_balances(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    let mut tx = pool.begin().await.map_err(|e| internal_error("get_balances", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    let balances = match repo.get_ledger_balances(&mut tx, supplier_id).await { Ok(b) => b, Err(e) => return Err(internal_error("get_balances", &e.to_string())) };
-    let _ = tx.rollback().await;
-    record_success("get_balances");
-    Ok(HttpResponse::Ok().insert_header(("Cache-Control", "max-age=30")).json(balances))
-}
-
-pub async fn simulate_payouts(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    let mut tx = pool.begin().await.map_err(|e| internal_error("simulate_payouts", &e.to_string()))?;
-    let repo = SupplierRepo::new(pool.get_ref().clone());
-
-    let simulation = match repo.simulate_payout(&mut tx, supplier_id).await { Ok(s) => s, Err(e) => return Err(internal_error("simulate", &e.to_string())) };
-    let _ = tx.rollback().await;
-    record_success("simulate_payouts");
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "simulation": simulation })))
-}
-
-// ============================================================================
-// Inventory Handlers
-// ============================================================================
-
-pub async fn sync_inventory(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-    event_publisher: web::Data<EventPublisher>,
-    payload: web::Json<InventorySyncRequest>,
-) -> Result<impl Responder, actix_web::Error> {
-    let supplier_id = path.into_inner();
-    for item in &payload.items {
-        if item.quantity < 0 || item.price < 0 { return Err(ErrorBadRequest(json!({ "error": "validation_error" }))); }
-    }
-    
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let mut tx = pool.begin().await.map_err(|e| internal_error("sync_inventory", &e.to_string()))?;
     let repo = SupplierRepo::new(pool.get_ref().clone());
     match repo.get(&mut tx, supplier_id).await { Ok(_) => {}, Err(_) => return Err(ErrorNotFound(json!({ "error": "not_found" }))) }
@@ -1050,29 +646,18 @@ pub async fn sync_inventory(
     commit_transaction(tx).await?;
     record_success("sync_inventory");
 
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.inventory.synced", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "synchronized": true })))
 }
 
 #[utoipa::path(put, path = "/register_inventory_webhooks")]
-=======
-    let _ = event_publisher.publish("supplier.inventory.synced", json!({ "supplier_id": supplier_id })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "synchronized": true })))
-}
-
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn register_inventory_webhooks(
     path: web::Path<Uuid>,
     pool: web::Data<PgPool>,
     event_publisher: web::Data<EventPublisher>,
     payload: web::Json<InventoryWebhookRequest>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let supplier_id = path.into_inner();
     let url = validate_url(&payload.url, "url", MAX_WEBHOOK_URL_LENGTH)?;
     if payload.events.is_empty() { return Err(ErrorBadRequest(json!({ "error": "validation_error" }))); }
@@ -1088,7 +673,6 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     record_success("register_inventory_webhooks");
 
     let webhook_id = Uuid::new_v4();
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.inventory.webhook_registered", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
     Ok(HttpResponse::Created().json(InventoryWebhookResponse { supplier_id, webhook_id, url, events: payload.events.clone(), secret }))
 }
@@ -1099,16 +683,6 @@ pub async fn get_inventory_health(
     pool: web::Data<PgPool>,
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-    let _ = event_publisher.publish("supplier.inventory.webhook_registered", json!({ "supplier_id": supplier_id })).await;
-    Ok(HttpResponse::Created().json(InventoryWebhookResponse { supplier_id, webhook_id, url, events: payload.events.clone(), secret }))
-}
-
-pub async fn get_inventory_health(
-    path: web::Path<Uuid>,
-    pool: web::Data<PgPool>,
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let supplier_id = path.into_inner();
     let mut tx = pool.begin().await.map_err(|e| internal_error("get_health", &e.to_string()))?;
     let repo = SupplierRepo::new(pool.get_ref().clone());
@@ -1123,19 +697,12 @@ pub async fn get_inventory_health(
 // Geospatial Search Handlers
 // ============================================================================
 
-<<<<<<< HEAD
 #[utoipa::path(get, path = "/search_suppliers_geospatial")]
 pub async fn search_suppliers_geospatial(
     pool: web::Data<PgPool>,
     query: web::Query<GeospatialSearchRequest>,
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-pub async fn search_suppliers_geospatial(
-    pool: web::Data<PgPool>,
-    query: web::Query<GeospatialSearchRequest>,
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let params = query.into_inner();
     let point = GeoPoint { latitude: params.latitude, longitude: params.longitude };
     point.validate()?;
@@ -1159,21 +726,14 @@ pub async fn search_suppliers_geospatial(
 // Region Management Handlers
 // ============================================================================
 
-<<<<<<< HEAD
 #[utoipa::path(post, path = "/enable_region")]
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn enable_region(
     path: web::Path<Uuid>,
     pool: web::Data<PgPool>,
     event_publisher: web::Data<EventPublisher>,
     payload: web::Json<RegionRequest>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let supplier_id = path.into_inner();
     let region_code = validate_non_empty(&payload.region_code, "region_code")?;
     let currency = validate_non_empty(&payload.currency, "currency")?;
@@ -1189,34 +749,22 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     commit_transaction(tx).await?;
     record_success("enable_region");
 
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.region.enabled", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "region_code": region_code, "enabled": payload.enabled })))
-=======
-    let _ = event_publisher.publish("supplier.region.enabled", json!({ "supplier_id": supplier_id })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "region_code": region_code, "enabled": payload.enabled })))
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 }
 
 // ============================================================================
 // Rental Policies Handlers
 // ============================================================================
 
-<<<<<<< HEAD
 #[utoipa::path(post, path = "/configure_rental_policies")]
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn configure_rental_policies(
     path: web::Path<Uuid>,
     pool: web::Data<PgPool>,
     event_publisher: web::Data<EventPublisher>,
     payload: web::Json<RentalPoliciesRequest>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let supplier_id = path.into_inner();
     if payload.min_rental_duration_days > payload.max_rental_duration_days { return Err(ErrorBadRequest(json!({ "error": "validation_error" }))); }
     
@@ -1230,34 +778,22 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     commit_transaction(tx).await?;
     record_success("configure_rental_policies");
 
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.rental_policies.updated", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "message": "Rental policies updated successfully" })))
-=======
-    let _ = event_publisher.publish("supplier.rental_policies.updated", json!({ "supplier_id": supplier_id })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "message": "Rental policies updated successfully" })))
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 }
 
 // ============================================================================
 // Dispute Handlers
 // ============================================================================
 
-<<<<<<< HEAD
 #[utoipa::path(post, path = "/open_dispute")]
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn open_dispute(
     path: web::Path<Uuid>,
     pool: web::Data<PgPool>,
     event_publisher: web::Data<EventPublisher>,
     payload: web::Json<DisputeRequest>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let supplier_id = path.into_inner();
     validate_dispute_amount(payload.amount)?;
 
@@ -1271,28 +807,17 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     commit_transaction(tx).await?;
     record_success("open_dispute");
 
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.dispute.opened", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id })).await;
     Ok(HttpResponse::Created().json(DisputeResponse { dispute_id, supplier_id, status: DisputeStatus::Open, created_at: Utc::now() }))
 }
 
 #[utoipa::path(patch, path = "/resolve_dispute")]
-=======
-    let _ = event_publisher.publish("supplier.dispute.opened", json!({ "supplier_id": supplier_id, "dispute_id": dispute_id })).await;
-    Ok(HttpResponse::Created().json(DisputeResponse { dispute_id, supplier_id, status: DisputeStatus::Open, created_at: Utc::now() }))
-}
-
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn resolve_dispute(
     path: web::Path<(Uuid, Uuid)>,
     pool: web::Data<PgPool>,
     event_publisher: web::Data<EventPublisher>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let (supplier_id, dispute_id) = path.into_inner();
     let mut tx = pool.begin().await.map_err(|e| internal_error("resolve", &e.to_string()))?;
     let repo = SupplierRepo::new(pool.get_ref().clone());
@@ -1302,34 +827,22 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     commit_transaction(tx).await?;
     record_success("resolve_dispute");
 
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.dispute.resolved", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id })).await;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id, "status": "resolved" })))
-=======
-    let _ = event_publisher.publish("supplier.dispute.resolved", json!({ "supplier_id": supplier_id, "dispute_id": dispute_id })).await;
-    Ok(HttpResponse::Ok().json(json!({ "supplier_id": supplier_id, "dispute_id": dispute_id, "status": "resolved" })))
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 }
 
 // ============================================================================
 // Webhook Handlers
 // ============================================================================
 
-<<<<<<< HEAD
 #[utoipa::path(post, path = "/register_webhook_endpoint")]
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn register_webhook_endpoint(
     path: web::Path<Uuid>,
     pool: web::Data<PgPool>,
     event_publisher: web::Data<EventPublisher>,
     payload: web::Json<WebhookRegistrationRequest>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let supplier_id = path.into_inner();
     let url = validate_url(&payload.url, "url", MAX_WEBHOOK_URL_LENGTH)?;
     let secret = Uuid::new_v4().to_string();
@@ -1343,28 +856,17 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     commit_transaction(tx).await?;
     record_success("register_webhook_endpoint");
 
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.webhook.registered", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
     Ok(HttpResponse::Created().json(WebhookRegistrationResponse { supplier_id, url, secret, events: payload.events.clone() }))
 }
 
 #[utoipa::path(get, path = "/get_webhook_logs")]
-=======
-    let _ = event_publisher.publish("supplier.webhook.registered", json!({ "supplier_id": supplier_id })).await;
-    Ok(HttpResponse::Created().json(WebhookRegistrationResponse { supplier_id, url, secret, events: payload.events.clone() }))
-}
-
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn get_webhook_logs(
     path: web::Path<Uuid>,
     pool: web::Data<PgPool>,
     query: web::Query<std::collections::HashMap<String, String>>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let supplier_id = path.into_inner();
     let mut tx = pool.begin().await.map_err(|e| internal_error("logs", &e.to_string()))?;
     let repo = SupplierRepo::new(pool.get_ref().clone());
@@ -1376,20 +878,13 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     Ok(HttpResponse::Ok().json(json!({ "logs": logs })))
 }
 
-<<<<<<< HEAD
 #[utoipa::path(post, path = "/retry_webhook")]
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 pub async fn retry_webhook(
     path: web::Path<(Uuid, Uuid)>,
     pool: web::Data<PgPool>,
     event_publisher: web::Data<EventPublisher>,
-<<<<<<< HEAD
 req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let tenant_id = req.extensions().get::<platform::tenant::TenantContext>().map(|c| c.tenant_id).unwrap_or_else(uuid::Uuid::new_v4);
-=======
-) -> Result<impl Responder, actix_web::Error> {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     let (supplier_id, log_id) = path.into_inner();
     let mut tx = pool.begin().await.map_err(|e| internal_error("retry", &e.to_string()))?;
     let repo = SupplierRepo::new(pool.get_ref().clone());
@@ -1399,13 +894,8 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     commit_transaction(tx).await?;
     record_success("retry_webhook");
 
-<<<<<<< HEAD
     let _ = event_publisher.publish("supplier.webhook.retried", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "log_id": log_id })).await;
     Ok(HttpResponse::Accepted().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "log_id": log_id })))
-=======
-    let _ = event_publisher.publish("supplier.webhook.retried", json!({ "supplier_id": supplier_id, "log_id": log_id })).await;
-    Ok(HttpResponse::Accepted().json(json!({ "supplier_id": supplier_id, "log_id": log_id })))
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 }
 
 

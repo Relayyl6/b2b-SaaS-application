@@ -485,3 +485,28 @@ Product UI composites use `srcset` with art-direction crops at major breakpoints
 5. Default body to `{typography.body-md}` (15px); use `{typography.body-tabular}` for any money / numeric cell.
 6. Apply `ss01` globally on the body; apply `tnum` per-element on numeric content.
 7. The gradient mesh is non-negotiable on marketing heroes — bare-canvas heroes break the brand.
+
+## Product UI (Dashboard)
+
+> **Inspiration Source:** Expo Dashboard / Light App Shell
+
+![Expo Dashboard Light Mode](./docs/images/expo-dashboard-light.jpg)
+
+The product UI diverges from the cinematic marketing site by adopting a hyper-functional, light-themed application shell. It prioritizes data density, clear navigation, and explicit boundaries between actionable items over atmospheric gradients.
+
+### Layout & App Shell
+- **Fixed Left Sidebar:** The navigation is a fixed left-hand rail. It uses borderless, flat items grouped under tiny, all-caps, widely tracked subheadings (e.g., `ACCOUNT`, `SUBSCRIPTION`).
+- **Active States:** Active navigation items (like `Overview`) are highlighted with a subtle gray background (`{colors.canvas-soft}` equivalent) and `{rounded.md}` corners.
+- **Top Bar:** Extremely minimalist. Primarily serves as a breadcrumb or high-level tab switcher (e.g., `Projects / Activity`) using pill shapes for active states, paired with primary actions like `New project +` housed in outline pill buttons.
+- **Main Canvas:** The background of the main content area is a very light off-white/gray, providing contrast for pure white content cards.
+
+### Typography (Dashboard)
+- **Utilitarian Sans:** The font is clean and utilitarian (Inter or SF Pro), moving away from the dramatic thin tracking of the marketing site.
+- **Micro-Caps for Hierarchy:** Widespread use of tiny, bold, all-caps text (`{typography.micro-cap}`) with tracking to label sidebar sections and metadata tags inside cards.
+- **High-Contrast Gray:** Text avoids pure black (`#000000`), utilizing deep grays (`#111` or `#333`) for primary text and lighter grays for metadata, creating a softer reading experience.
+
+### Cards & Containers
+- **Dashboard Cards:** The primary vehicle for content. Cards are pure white (`{colors.canvas}`) sitting on the slightly gray app background.
+- **Geometry:** Cards use larger border radii (`{rounded.lg}` or 12px-16px) and are contained by a very faint 1px border (`{colors.hairline}`). Shadows are either non-existent or extremely subtle Level 1 lifts.
+- **Internal Dividers:** Cards frequently use internal 1px horizontal borders to separate the primary visual content (e.g., a massive app icon and title) from bottom-pinned metadata (e.g., "Android build completed 5 days ago").
+- **Helper/Action Cards:** Smaller secondary cards (like "Featured" or "Blog" callouts) sit below primary data and feature right-pointing arrows (`↗`) in the top right corner to signal external links or drill-downs.

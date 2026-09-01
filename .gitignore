@@ -53,3 +53,9 @@ rabbitmq_data/
 # Node modules
 node_modules/
 **/node_modules/
+
+# Security
+*.pem
+jwks.json
+*.key
+*.pub

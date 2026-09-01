@@ -2,6 +2,7 @@
 mod db;
 mod handlers;
 mod models;
+mod routes;
 mod redis_pub;
 mod redis_sub;
 mod worker;
@@ -133,24 +134,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(db_router.clone())
             .app_data(redis_pub.clone())
             .app_data(redis_client.clone())
-            .route("/metrics", web::get().to(metrics::metrics_handler))
-            .route("/inventory", web::post().to(handlers::create_inventory))
-            .route(
-                "/inventory/{supplier_id}/{product_id}",
-                web::get().to(handlers::get_inventory_item),
-            )
-            .route(
-                "/inventory/{supplier_id}",
-                web::get().to(handlers::get_inventory),
-            )
-            .route(
-                "/inventory/{supplier_id}/update",
-                web::post().to(handlers::update_stock),
-            )
-            .route(
-                "/inventory/{supplier_id}/{product_id}",
-                web::delete().to(handlers::delete_product),
-            )
+            .configure(routes::configure)
     })
     .bind(format!("0.0.0.0:{}", port))?
     .run()

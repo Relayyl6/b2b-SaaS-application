@@ -7,6 +7,7 @@ use rand::{thread_rng, Rng};
 use crate::db::TenantRepo;
 use crate::models::*;
 use crate::events;
+use crate::auth;
 
 #[utoipa::path(
     get,
@@ -165,8 +166,8 @@ pub async fn list_api_keys(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::Pg
     responses((status = 201, description = "API key generated successfully", body = GenerateKeyResponse)),
     security(("BearerAuth" = []), ("ApiKeyAuth" = []))
 )]
-pub async fn generate_api_key_handler(
-    pool: web::Data<PgPool>,
+pub async fn generate_api_key(
+    pool: web::Data<sqlx::PgPool>,
     redis_client: web::Data<redis::Client>,
     req: web::Json<GenerateKeyRequest>,
 ) -> impl Responder {
@@ -174,7 +175,7 @@ pub async fn generate_api_key_handler(
     let new_id = uuid::Uuid::new_v4();
 
     // 1. Source of Truth: Save to PostgreSQL
-    let row = sqlx::query(
+    let row = sqlx::query::<sqlx::Postgres>(
         r#"
         INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, key_type, environment, scopes)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -218,10 +219,22 @@ pub async fn generate_api_key_handler(
 
     // 3. Return plaintext key exactly once to the user
     HttpResponse::Created().json(GenerateKeyResponse {
-        plaintext_key: api_key.plaintext,
+        api_key: ApiKeyResponse {
+            id: new_id,
+            tenant_id: req.tenant_id,
+            name: req.name.clone(),
+            prefix: api_key.prefix.clone(),
+            key: None,
+            scopes: req.scopes.clone(),
+            expires_at: req.expires_at,
+            created_at: Utc::now(),
+            last_used_at: None,
+            revoked_at: None,
+        },
         prefix: api_key.prefix,
         key_type: req.key_type.clone(),
         environment: req.environment.clone(),
+        plaintext_key: api_key.plaintext,
     })
 }
 
@@ -241,17 +254,17 @@ pub async fn create_custom_field(
     // or you can extract it from headers/middleware.
     let tenant_id = Uuid::new_v4(); // Placeholder
 
-    sqlx::query!(
+    sqlx::query::<sqlx::Postgres>(
         "INSERT INTO tenant_field_schemas (tenant_id, entity_type, field_name, field_type, is_required)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (tenant_id, entity_type, field_name) DO UPDATE 
-         SET field_type = EXCLUDED.field_type, is_required = EXCLUDED.is_required",
-        tenant_id,
-        req.entity_type,
-        req.field_name,
-        req.field_type,
-        req.is_required
+         SET field_type = EXCLUDED.field_type, is_required = EXCLUDED.is_required"
     )
+    .bind(tenant_id)
+    .bind(&req.entity_type)
+    .bind(&req.field_name)
+    .bind(&req.field_type)
+    .bind(req.is_required)
     .execute(pool.get_ref())
     .await
     .map_err(|e| crate::errors::TenantError::Validation(e.to_string()))?;
@@ -271,18 +284,46 @@ pub async fn get_custom_fields(
     let entity_type = path.into_inner();
     let tenant_id = Uuid::new_v4(); // Placeholder
 
-    let fields = sqlx::query_as!(
-        platform::metadata::CustomFieldSchema,
-        "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id = $1 AND entity_type = $2",
-        tenant_id,
-        entity_type
+    let fields_rows = sqlx::query::<sqlx::Postgres>(
+        "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id = $1 AND entity_type = $2"
     )
+    .bind(tenant_id)
+    .bind(&entity_type)
     .fetch_all(pool.get_ref())
     .await
     .map_err(|e| crate::errors::TenantError::Validation(e.to_string()))?;
+
+    use sqlx::Row;
+    let fields = fields_rows.into_iter().map(|row| {
+        platform::metadata::CustomFieldSchema {
+            entity_type: row.get("entity_type"),
+            field_name: row.get("field_name"),
+            field_type: row.get("field_type"),
+            is_required: row.get("is_required"),
+        }
+    }).collect::<Vec<_>>();
 
     Ok(HttpResponse::Ok().json(fields))
 }
 
 
 
+
+#[utoipa::path(
+    delete,
+    path = "/v1/tenants/{tenant_id}/keys/{key_id}",
+    responses((status = 204, description = "API Key revoked"))
+)]
+pub async fn revoke_api_key(
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<(uuid::Uuid, uuid::Uuid)>,
+) -> Result<impl actix_web::Responder, crate::errors::TenantError> {
+    let (tenant_id, key_id) = path.into_inner();
+    sqlx::query::<sqlx::Postgres>("UPDATE api_keys SET is_active = false WHERE id = $1 AND tenant_id = $2")
+        .bind(key_id)
+        .bind(tenant_id)
+        .execute(pool.get_ref())
+        .await
+        .map_err(|e| crate::errors::TenantError::Validation(e.to_string()))?;
+    Ok(actix_web::HttpResponse::NoContent().finish())
+}

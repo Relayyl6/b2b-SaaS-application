@@ -104,6 +104,10 @@ async fn main() -> std::io::Result<()> {
                     .route(
                         "/stats",
                         web::get().to(protected_handlers::admin_stats_handler),
+                    )
+                    .route(
+                        "/invite",
+                        web::post().to(protected_handlers::invite_user),
                     ),
             )
             // other unprotected routes outside the scope
@@ -174,7 +178,9 @@ async fn main() -> std::io::Result<()> {
             models::DeleteUserRequest,
             models::ForgotPasswordRequest,
             models::ResetPasswordRequest,
-            models::VerifyEmailRequest
+            models::VerifyEmailRequest,
+            models::InviteUserRequest,
+            models::InvitePayload
         )
     )
 )]

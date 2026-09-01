@@ -62,6 +62,48 @@ pub async fn create_product(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
+
+    // Phase 4: Validate custom metadata against Tenant schemas
+    if let Some(metadata) = &req.metadata {
+        use sqlx::Row;
+        let fields_rows = sqlx::query::<sqlx::Postgres>(
+            "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id = $1 AND entity_type = 'product'"
+        )
+        .bind(tenant.tenant_id)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap_or_default();
+
+        let schemas: Vec<platform::metadata::CustomFieldSchema> = fields_rows.into_iter().map(|row: sqlx::postgres::PgRow| {
+            platform::metadata::CustomFieldSchema {
+                entity_type: row.get("entity_type"),
+                field_name: row.get("field_name"),
+                field_type: row.get("field_type"),
+                is_required: row.get("is_required"),
+            }
+        }).collect();
+
+        if let Err(e) = platform::metadata::validate_metadata(metadata, &schemas) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "validation_failed",
+                "message": e.to_string()
+            }));
+        }
+    }
+
     // ENFORCE PRICING TIER LIMITS: Max Products
     let current_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products")
         .fetch_one(&mut *tx)
@@ -150,6 +192,20 @@ pub async fn get_products_for_supplier(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
+
     match repo.get_by_supplier(&mut tx, supplier_id).await {
         Ok(mut items) => {
             let currency = tenant.currency.as_deref().unwrap_or("USD");
@@ -219,6 +275,20 @@ pub async fn get_single_product(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
+
     let mut conn_for_redis = redis_client.clone();
     
     match repo.get_one(&mut tx, supplier_id, product_id).await {
@@ -273,6 +343,48 @@ pub async fn update_product(
     let pool = db_router.get_pool(&tenant).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
+
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
+
+    // Phase 4: Validate custom metadata against Tenant schemas
+    if let Some(metadata) = &update_data.metadata {
+        use sqlx::Row;
+        let fields_rows = sqlx::query::<sqlx::Postgres>(
+            "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id = $1 AND entity_type = 'product'"
+        )
+        .bind(tenant.tenant_id)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap_or_default();
+
+        let schemas: Vec<platform::metadata::CustomFieldSchema> = fields_rows.into_iter().map(|row: sqlx::postgres::PgRow| {
+            platform::metadata::CustomFieldSchema {
+                entity_type: row.get("entity_type"),
+                field_name: row.get("field_name"),
+                field_type: row.get("field_type"),
+                is_required: row.get("is_required"),
+            }
+        }).collect();
+
+        if let Err(e) = platform::metadata::validate_metadata(metadata, &schemas) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "validation_failed",
+                "message": e.to_string()
+            }));
+        }
+    }
 
     match repo
         .update_product(&mut tx, supplier_id, product_id, &update_data)
@@ -345,6 +457,20 @@ pub async fn delete_product(
     let pool = db_router.get_pool(&tenant).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
+
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
 
     match repo.delete_product(&mut tx, supplier_id, product_id).await {
         Ok(rows) if rows > 0 => {
@@ -466,6 +592,20 @@ pub async fn search_products(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
+
     match repo
         .search_products(
             &mut tx,
@@ -521,6 +661,20 @@ pub async fn bulk_create(
     let pool = db_router.get_pool(&tenant).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
+
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
 
     match repo.bulk_create(&mut tx, &req.products).await {
         Ok(created) => {
@@ -581,6 +735,20 @@ pub async fn register_product_asset(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
+
     match repo
         .register_product_asset(&mut tx, supplier_id, product_id, &req)
         .await
@@ -623,6 +791,20 @@ pub async fn list_product_assets(
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
 
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
+
     match repo.list_product_assets(&mut tx, supplier_id, product_id).await {
         Ok(assets) => HttpResponse::Ok().json(assets),
         Err(e) => {
@@ -659,6 +841,20 @@ pub async fn delete_product_asset(
     let pool = db_router.get_pool(&tenant).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     tenant.apply_rls(&mut *tx).await.unwrap();
+
+    // --- Enforce Tier Limits ---
+    let count: (i64,) = sqlx::query_as("SELECT count(*) FROM products WHERE tenant_id = ")
+        .bind(tenant.tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or((0,));
+    if count.0 >= tenant.tier.max_products() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": format!("Product limit of {} reached for {} tier. Please upgrade your plan.", tenant.tier.max_products(), tenant.tier)
+        }));
+    }
+    // ---------------------------
+
 
     match repo
         .delete_product_asset(&mut tx, supplier_id, product_id, asset_id)
@@ -717,3 +913,8 @@ pub async fn sign_cloudinary_upload(
 }
 
 
+
+
+pub async fn health() -> actix_web::HttpResponse {
+    actix_web::HttpResponse::Ok().json(serde_json::json!({"status": "healthy"}))
+}

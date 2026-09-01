@@ -1,5 +1,8 @@
+pub mod events;
+pub mod errors;
 mod db;
 mod handlers;
+mod routes;
 mod models;
 mod publisher;
 mod rabbit_pub;
@@ -115,27 +118,9 @@ async fn main() -> std::io::Result<()> {
             .app_data(redis_pub.clone())
             .app_data(rabbit_pub.clone())
             .app_data(redis_client.clone())
-            .route("/health", web::get().to(handlers::health))
-            .route("/metrics", web::get().to(metrics::metrics_handler))
-            .route("/shipments", web::post().to(handlers::create_shipment))
-            .route(
-                "/shipments/{shipment_id}",
-                web::get().to(handlers::get_shipment),
-            )
-            .route(
-                "/shipments/supplier/{supplier_id}",
-                web::get().to(handlers::list_supplier_shipments),
-            )
-            .route(
-                "/shipments/{shipment_id}/status",
-                web::put().to(handlers::update_status),
-            )
-            .route(
-                "/shipments/order/{order_id}/cancel",
-                web::put().to(handlers::cancel_shipment_by_order),
-            )
+            .configure(routes::configure)
     })
-    .bind(format!("0.0.0.0:{port}"))?
+    .bind(format!("0.0.0.0:{}", port))?
     .run()
     .await
 }

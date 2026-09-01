@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+thiserror = "1.0"
 platform = { path = "../platform" }
 tokio = { workspace = true }
 redis = { workspace = true }

@@ -38,6 +38,7 @@ impl ProductRepo {
         .bind(low_stock_threshold)
         .bind(&req.sku)
         .bind(&req.variants)
+        .bind(&req.metadata.clone().unwrap_or(serde_json::json!({})))
         .fetch_one(&mut **tx)
         .await
     }
@@ -46,7 +47,7 @@ impl ProductRepo {
     pub async fn get_by_supplier(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, supplier_id: Uuid) -> Result<Vec<Product>, sqlx::Error> {
         sqlx::query_as::<_, Product>(
             r#"
-                SELECT id, tenant_id, product_id, supplier_id, name, description, category, price, unit, quantity, available, low_stock_threshold, sku, variants, created_at, updated_at, deleted_at
+                SELECT id, tenant_id, product_id, supplier_id, name, description, category, price, unit, quantity, available, low_stock_threshold, sku, variants, metadata, created_at, updated_at, deleted_at
                 FROM products
                 WHERE supplier_id = $1 AND deleted_at IS NULL
                 ORDER BY name
@@ -158,7 +159,7 @@ impl ProductRepo {
     ) -> Result<Vec<Product>, sqlx::Error> {
         let rows = sqlx::query_as::<_, Product>(
             r#"
-            SELECT id, tenant_id, product_id, supplier_id, name, description, category, price, unit, quantity, available, low_stock_threshold, sku, variants, created_at, updated_at, deleted_at
+            SELECT id, tenant_id, product_id, supplier_id, name, description, category, price, unit, quantity, available, low_stock_threshold, sku, variants, metadata, created_at, updated_at, deleted_at
             FROM products
             WHERE deleted_at IS NULL
               AND ($1::text IS NULL OR category = $1)
@@ -211,6 +212,7 @@ impl ProductRepo {
             .bind(it.low_stock_threshold.unwrap_or(10))
             .bind(&it.sku)
             .bind(&it.variants)
+            .bind(&it.metadata.clone().unwrap_or(serde_json::json!({})))
             .fetch_one(&mut **tx)
             .await?;
 

@@ -1,8 +1,4 @@
 use sqlx::{PgPool, Row};
-<<<<<<< HEAD
-=======
-use uuid::Uuid;
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
 use crate::models::{GeoPoint, GeospatialSearchResult as GeospatialResult};
 
 pub struct GeospatialSearch {

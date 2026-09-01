@@ -29,3 +29,4 @@ actix-ws.workspace = true
 tokio-cron-scheduler.workspace = true
 
 
+lapin.workspace = true

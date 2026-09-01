@@ -6,7 +6,7 @@ use std::env;
 use uuid::Uuid;
 
 pub struct UserRepo {
-    pool: PgPool,
+    pub pool: PgPool,
 }
 
 #[allow(dead_code)]
@@ -33,9 +33,9 @@ impl UserRepo {
 
         let user = sqlx::query_as::<_, Users>(
             r#"
-                INSERT INTO users (tenant_id, email, password, full_name, role)
-                VALUES ($1, $2, $3, $4, $5)
-                RETURNING id, tenant_id, email, password, full_name, role, is_active, email_verified, created_at, updated_at
+                INSERT INTO users (tenant_id, email, password, full_name, role, metadata)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                RETURNING id, tenant_id, email, password, full_name, role, is_active, email_verified, metadata, created_at, updated_at
             "#,
         )
         .bind(tenant_id)
@@ -43,10 +43,20 @@ impl UserRepo {
         .bind(&password_hashed)
         .bind(full_name)
         .bind(role)
+        .bind(&req.metadata.clone().unwrap_or(serde_json::json!({})))
         .fetch_one(&self.pool)
         .await?;
 
-        let tokens = create_jwt_with_tenant(user.id, &user.role, user.tenant_id, platform::tenant::PricingTier::Free, &secret)
+        
+        let (tier_str,): (String,) = sqlx::query_as("SELECT tier FROM tenants WHERE id = ")
+            .bind(user.tenant_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|_| ("Free".to_string(),));
+        let resolved_tier = std::str::FromStr::from_str(&tier_str).unwrap_or(platform::tenant::PricingTier::Free);
+
+        let tokens = create_jwt_with_tenant(user.id, &user.role, user.tenant_id, resolved_tier, &secret)
+
             .map_err(|_| sqlx::Error::Protocol("Failed to create JWT".into()))?;
 
         Ok((user, tokens))
@@ -90,7 +100,16 @@ impl UserRepo {
             return Err(sqlx::Error::Protocol("Invalid credentials".into()));
         }
 
-        let tokens = create_jwt_with_tenant(user.id, &user.role, user.tenant_id, platform::tenant::PricingTier::Free, &secret)
+        
+        let (tier_str,): (String,) = sqlx::query_as("SELECT tier FROM tenants WHERE id = ")
+            .bind(user.tenant_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|_| ("Free".to_string(),));
+        let resolved_tier = std::str::FromStr::from_str(&tier_str).unwrap_or(platform::tenant::PricingTier::Free);
+
+        let tokens = create_jwt_with_tenant(user.id, &user.role, user.tenant_id, resolved_tier, &secret)
+
             .map_err(|_| sqlx::Error::Protocol("Failed to create JWT".into()))?;
 
         Ok((user, tokens))

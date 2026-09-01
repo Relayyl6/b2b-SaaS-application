@@ -66,6 +66,36 @@ pub async fn sign_up_user(
         }
     }
 
+    // Phase 4: Validate custom metadata against Tenant schemas
+    if let Some(metadata) = &payload.metadata {
+        use sqlx::Row;
+        // In this case, we have to borrow the DB pool from the repo to query schemas.
+        // Wait, repo encapsulates the DB. We can query it via repo.pool.
+        let fields_rows = sqlx::query::<sqlx::Postgres>(
+            "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id =  AND entity_type = 'user'"
+        )
+        .bind(tenant_id)
+        .fetch_all(&repo.pool)
+        .await
+        .unwrap_or_default();
+
+        let schemas: Vec<platform::metadata::CustomFieldSchema> = fields_rows.into_iter().map(|row: sqlx::postgres::PgRow| {
+            platform::metadata::CustomFieldSchema {
+                entity_type: row.get("entity_type"),
+                field_name: row.get("field_name"),
+                field_type: row.get("field_type"),
+                is_required: row.get("is_required"),
+            }
+        }).collect();
+
+        if let Err(e) = platform::metadata::validate_metadata(metadata, &schemas) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "validation_failed",
+                "message": e.to_string()
+            }));
+        }
+    }
+
     match repo.sign_up(&payload, tenant_id, role).await {
         Ok((user, (access_token, refresh_token))) => {
             #[derive(serde::Serialize)]

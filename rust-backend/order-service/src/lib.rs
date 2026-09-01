@@ -1,3 +1,4 @@
+pub mod events;
 // Auto-generated lib.rs
 
 pub mod blueprint_models;

@@ -29,8 +29,5 @@ pub mod worker;
 
 
 
-<<<<<<< HEAD
 
 pub mod promotions;pub mod marketplace;
-=======
->>>>>>> eac663331d34137c4223482489047e4a77fa5213

@@ -45,6 +45,34 @@ pub async fn update_user_handler(
         return HttpResponse::InternalServerError().body(e.to_string());
     }
 
+    // Phase 4: Validate custom metadata against Tenant schemas
+    if let Some(metadata) = &payload.metadata {
+        use sqlx::Row;
+        let fields_rows = sqlx::query::<sqlx::Postgres>(
+            "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id = $1 AND entity_type = 'user'"
+        )
+        .bind(tenant.tenant_id)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap_or_default();
+
+        let schemas: Vec<platform::metadata::CustomFieldSchema> = fields_rows.into_iter().map(|row: sqlx::postgres::PgRow| {
+            platform::metadata::CustomFieldSchema {
+                entity_type: row.get("entity_type"),
+                field_name: row.get("field_name"),
+                field_type: row.get("field_type"),
+                is_required: row.get("is_required"),
+            }
+        }).collect();
+
+        if let Err(e) = platform::metadata::validate_metadata(metadata, &schemas) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "validation_failed",
+                "message": e.to_string()
+            }));
+        }
+    }
+
     // RBAC: only self or admin can update
     let auth_user = match sqlx::query_as::<_, Users>("SELECT * FROM users WHERE id = $1")
         .bind(auth_user_id)
@@ -298,28 +326,6 @@ pub async fn admin_stats_handler(
 pub async fn invite_user(
     tenant_ctx: Option<ReqData<TenantContext>>,
     redis_client: web::Data<redis::Client>,
-    payload: web::Json<InviteUserRequest>,
-) -> HttpResponse {
-    let tenant_id = match tenant_ctx {
-        Some(ctx) => ctx.tenant_id,
-        None => return HttpResponse::Unauthorized().json(serde_json::json!({"message": "Missing tenant context"})),
-    };
-
-<<<<<<< HEAD
-    let invite_token = Uuid::new_v4().to_string();
-    let invite_payload = InvitePayload {
-=======
-#[utoipa::path(
-    post,
-    path = "/admin/invite",
-    request_body = crate::models::InviteUserRequest,
-    responses(
-        (status = 201, description = "Invite created successfully")
-    )
-)]
-pub async fn invite_user(
-    tenant_ctx: Option<ReqData<TenantContext>>,
-    redis_client: web::Data<redis::Client>,
     payload: web::Json<crate::models::InviteUserRequest>,
 ) -> HttpResponse {
     let tenant_id = if let Some(ctx) = tenant_ctx {
@@ -330,32 +336,11 @@ pub async fn invite_user(
 
     let invite_token = Uuid::new_v4().to_string();
     let invite_payload = crate::models::InvitePayload {
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
         email: payload.email.clone(),
         role: payload.role.clone(),
         tenant_id,
     };
 
-<<<<<<< HEAD
-    match redis_client.get_multiplexed_async_connection().await {
-        Ok(mut conn) => {
-            let redis_key = format!("invite:{}", invite_token);
-            let invite_json = serde_json::to_string(&invite_payload).unwrap();
-            // 48 hours TTL
-            let _: Result<(), _> = redis::cmd("SETEX")
-                .arg(&redis_key)
-                .arg(172800)
-                .arg(&invite_json)
-                .query_async(&mut conn)
-                .await;
-
-            HttpResponse::Created().json(serde_json::json!({
-                "message": "Invite generated successfully",
-                "invite_token": invite_token
-            }))
-        },
-        Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({"message": "Failed to connect to Redis"})),
-=======
     if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
         let redis_key = format!("invite:{}", invite_token);
         let invite_json = serde_json::to_string(&invite_payload).unwrap();
@@ -368,6 +353,5 @@ pub async fn invite_user(
         }))
     } else {
         HttpResponse::InternalServerError().json(serde_json::json!({"message": "Failed to connect to Redis"}))
->>>>>>> eac663331d34137c4223482489047e4a77fa5213
     }
 }

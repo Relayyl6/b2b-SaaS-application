@@ -1,6 +1,7 @@
 mod db;
 mod handlers;
 mod models;
+mod routes;
 mod rabbit_pub;
 mod redis_pub;
 mod storage;
@@ -13,7 +14,7 @@ use crate::redis_pub::RedisPublisher;
 use crate::storage::{CloudinaryStorage, StorageProvider};
 use actix_web::{App, HttpServer, web};
 use dotenvy::dotenv;
-use platform::{metrics, observability};
+use platform::{middleware::tenant_middleware::TenantAuthMiddleware, metrics, observability};
 use redis::Client as RedisClient;
 use sqlx::PgPool;
 use std::env;
@@ -112,58 +113,17 @@ async fn main() -> std::io::Result<()> {
     tracing::info!("Product Catalog Service listening on 0.0.0.0:{}", port);
 
     HttpServer::new(move || {
+        let tenant_middleware = TenantAuthMiddleware::with_redis(redis_client.get_ref().clone());
         App::new()
             .service(
                 SwaggerUi::new("/swagger-ui/{_:.*}")
                     .url("/api-docs/openapi.json", ApiDoc::openapi())
             )
-            .wrap(
-                platform::middleware::tenant_middleware::TenantAuthMiddleware::with_redis(redis_client.get_ref().clone()),
-            )
-            .app_data(repo.clone())
+            .wrap(tenant_middleware)
             .app_data(db_router.clone())
             .app_data(redis_pub.clone())
             .app_data(redis_client.clone())
-            .app_data(web::Data::new(storage.clone()))
-            .configure(search::configure)
-            .configure(reviews::configure)
-            .configure(i18n::configure)
-            .route("/metrics", web::get().to(metrics::metrics_handler))
-            .route("/products", web::post().to(handlers::create_product))
-            .route("/products/bulk", web::post().to(handlers::bulk_create))
-            .route("/products/search_legacy", web::get().to(handlers::search_products))
-            .route(
-                "/products/{supplier_id}/{product_id}",
-                web::get().to(handlers::get_single_product),
-            )
-            .route(
-                "/products/{supplier_id}/{product_id}",
-                web::put().to(handlers::update_product),
-            )
-            .route(
-                "/products/{supplier_id}/{product_id}",
-                web::delete().to(handlers::delete_product),
-            )
-            .route(
-                "/products/{supplier_id}/{product_id}/assets",
-                web::post().to(handlers::register_product_asset),
-            )
-            .route(
-                "/products/{supplier_id}/{product_id}/assets",
-                web::get().to(handlers::list_product_assets),
-            )
-            .route(
-                "/products/{supplier_id}/{product_id}/assets/{asset_id}",
-                web::delete().to(handlers::delete_product_asset),
-            )
-            .route(
-                "/assets/cloudinary/sign-upload",
-                web::post().to(handlers::sign_cloudinary_upload),
-            )
-            .route(
-                "/products/{supplier_id}",
-                web::get().to(handlers::get_products_for_supplier),
-            )
+            .configure(routes::configure)
     })
     .bind(format!("0.0.0.0:{}", port))?
     .run()
