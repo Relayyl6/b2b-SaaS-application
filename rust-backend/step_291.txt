@@ -1,0 +1,2917 @@
+<USER_REQUEST>
+verify it agai spawn 2 agents to verify that the logic is robust, works and is properly impleented, 
+
+
+these are improvements to files across the service  as well that you can integrate. stuff like structs and enums should o into the models.rs instead of sitting within th efiles "# Complete Production-Grade Improvements
+
+## 1. Enhanced Recommendations Service (`recommendations.rs`)
+
+```rust
+use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder};
+use platform::tenant::TenantContext;
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Postgres, Transaction, Row};
+use utoipa::ToSchema;
+use uuid::Uuid;
+use chrono::{DateTime, Utc, Duration};
+use tracing::{info, error, warn};
+use std::collections::HashMap;
+use rand::prelude::*;
+
+use crate::error::RecommendationError;
+use crate::models::*;
+use crate::cache::CacheService;
+
+// ============================================================================
+// Request/Response DTOs
+// ============================================================================
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RecommendationQuery {
+    pub buyer_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub product_id: Option<Uuid>,
+    pub limit: Option<i32>,
+    pub offset: Option<i32>,
+    pub algorithm: Option<RecommendationAlgorithm>,
+    pub exclude_seen: Option<bool>,
+    pub context: Option<RecommendationContext>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub enum RecommendationAlgorithm {
+    CollaborativeFiltering,
+    ContentBased,
+    Hybrid,
+    Popularity,
+    Trending,
+    Personalized,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub struct RecommendationContext {
+    pub device_type: Option<String>,
+    pub location: Option<GeoLocation>,
+    pub time_of_day: Option<String>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub struct GeoLocation {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecommendationsResponse {
+    pub algorithm_version: String,
+    pub algorithm: RecommendationAlgorithm,
+    pub items: Vec<RecommendedItem>,
+    pub pagination: PaginationInfo,
+    pub metadata: RecommendationMetadata,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecommendedItem {
+    pub product_id: Uuid,
+    pub category_id: Uuid,
+    pub score: f64,
+    pub reason: RecommendationReason,
+    pub metadata: serde_json::Value,
+    pub rank: i32,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub enum RecommendationReason {
+    SimilarToPurchased,
+    PopularInCategory,
+    Trending,
+    CollaborativeFiltering,
+    ContentBased,
+    FrequentlyBoughtTogether,
+    Personalized,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginationInfo {
+    pub limit: i32,
+    pub offset: i32,
+    pub total: i64,
+    pub pages: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecommendationMetadata {
+    pub computation_time_ms: i64,
+    pub cache_hit: bool,
+    pub alternative_count: i32,
+    pub algorithm_version: String,
+    pub model_metadata: Option<serde_json::Value>,
+}
+
+// ============================================================================
+// ML Model Integration
+// ============================================================================
+
+#[derive(Clone)]
+pub struct MLModelService {
+    model_endpoint: String,
+    client: reqwest::Client,
+    cache: CacheService,
+}
+
+impl MLModelService {
+    pub fn new(model_endpoint: String) -> Self {
+        Self {
+            model_endpoint,
+            client: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(5))
+                .build()
+                .expect("Failed to build HTTP client"),
+            cache: CacheService::new(),
+        }
+    }
+
+    pub async fn get_embeddings(
+        &self,
+        entity_type: &str,
+        entity_ids: &[Uuid],
+        tenant_id: Uuid,
+    ) -> Result<Vec<(Uuid, Vec<f32>)>, RecommendationError> {
+        let cache_key = format!("embeddings:{}_{}_{}", tenant_id, entity_type, entity_ids.len());
+        
+        if let Some(cached) = self.cache.get(&cache_key).await {
+            return serde_json::from_str(&cached)
+                .map_err(|e| RecommendationError::Internal(format!("Cache deserialization: {}", e)));
+        }
+
+        let request = serde_json::json!({
+            "entity_type": entity_type,
+            "entity_ids": entity_ids,
+            "tenant_id": tenant_id,
+        });
+
+        let response = self.client
+            .post(&format!("{}/embeddings", self.model_endpoint))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
+
+        let embeddings: Vec<(Uuid, Vec<f32>)> = response
+            .json()
+            .await
+            .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
+
+        // Cache for 5 minutes
+        if let Ok(json) = serde_json::to_string(&embeddings) {
+            self.cache.set(&cache_key, &json, 300).await;
+        }
+
+        Ok(embeddings)
+    }
+
+    pub async fn get_similarity(
+        &self,
+        source_id: Uuid,
+        target_ids: &[Uuid],
+        tenant_id: Uuid,
+        algorithm: RecommendationAlgorithm,
+    ) -> Result<Vec<(Uuid, f64)>, RecommendationError> {
+        let cache_key = format!("similarity:{}_{}_{}_{:?}", tenant_id, source_id, target_ids.len(), algorithm);
+        
+        if let Some(cached) = self.cache.get(&cache_key).await {
+            return serde_json::from_str(&cached)
+                .map_err(|e| RecommendationError::Internal(format!("Cache deserialization: {}", e)));
+        }
+
+        let request = serde_json::json!({
+            "source_id": source_id,
+            "target_ids": target_ids,
+            "tenant_id": tenant_id,
+            "algorithm": algorithm,
+        });
+
+        let response = self.client
+            .post(&format!("{}/similarity", self.model_endpoint))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
+
+        let similarities: Vec<(Uuid, f64)> = response
+            .json()
+            .await
+            .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
+
+        if let Ok(json) = serde_json::to_string(&similarities) {
+            self.cache.set(&cache_key, &json, 600).await; // 10 minutes
+        }
+
+        Ok(similarities)
+    }
+}
+
+// ============================================================================
+// Recommendation Service
+// ============================================================================
+
+#[derive(Clone)]
+pub struct RecommendationService {
+    pool: PgPool,
+    ml_service: MLModelService,
+    cache: CacheService,
+}
+
+impl RecommendationService {
+    pub fn new(pool: PgPool, model_endpoint: String) -> Self {
+        Self {
+            pool,
+            ml_service: MLModelService::new(model_endpoint),
+            cache: CacheService::new(),
+        }
+    }
+
+    pub async fn get_personalized_feed(
+        &self,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+        req: &HttpRequest,
+    ) -> Result<RecommendationsResponse, RecommendationError> {
+        let start_time = std::time::Instant::now();
+        let limit = query.limit.unwrap_or(20).min(100);
+        let offset = query.offset.unwrap_or(0);
+        let algorithm = query.algorithm.clone().unwrap_or(RecommendationAlgorithm::Hybrid);
+
+        // Check cache first
+        let cache_key = format!(
+            "recommendations:{}_{}_{}_{:?}_{:?}",
+            tenant_id,
+            query.buyer_id.unwrap_or_default(),
+            query.category_id.unwrap_or_default(),
+            query.product_id.unwrap_or_default(),
+            algorithm
+        );
+
+        if let Some(cached) = self.cache.get(&cache_key).await {
+            if let Ok(response) = serde_json::from_str(&cached) {
+                return Ok(response);
+            }
+        }
+
+        let mut tx = self.pool.begin().await
+            .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+        let items = self.get_recommendations(&mut tx, tenant_id, query, &algorithm).await?;
+
+        // Get total count for pagination
+        let total = self.get_recommendation_count(&mut tx, tenant_id, query).await?;
+
+        tx.commit().await
+            .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+        let computation_time = start_time.elapsed().as_millis() as i64;
+
+        let response = RecommendationsResponse {
+            algorithm_version: "v4.0_hybrid_ensemble".to_string(),
+            algorithm: algorithm.clone(),
+            items: items.into_iter().enumerate().map(|(i, item)| RecommendedItem {
+                product_id: item.product_id,
+                category_id: item.category_id,
+                score: item.score,
+                reason: item.reason,
+                metadata: item.metadata,
+                rank: (i + 1 + offset as usize) as i32,
+            }).collect(),
+            pagination: PaginationInfo {
+                limit,
+                offset,
+                total,
+                pages: (total as f64 / limit as f64).ceil() as i64,
+            },
+            metadata: RecommendationMetadata {
+                computation_time_ms: computation_time,
+                cache_hit: false,
+                alternative_count: 0,
+                algorithm_version: "v4.0_hybrid_ensemble".to_string(),
+                model_metadata: Some(serde_json::json!({
+                    "ensemble_size": 3,
+                    "weights": {
+                        "collaborative": 0.4,
+                        "content": 0.3,
+                        "popularity": 0.3
+                    }
+                })),
+            },
+        };
+
+        // Cache response
+        if let Ok(json) = serde_json::to_string(&response) {
+            self.cache.set(&cache_key, &json, 300).await; // 5 minutes
+        }
+
+        Ok(response)
+    }
+
+    async fn get_recommendations(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+        algorithm: &RecommendationAlgorithm,
+    ) -> Result<Vec<RecommendationItem>, RecommendationError> {
+        match algorithm {
+            RecommendationAlgorithm::CollaborativeFiltering => {
+                self.collaborative_filtering(tx, tenant_id, query).await
+            }
+            RecommendationAlgorithm::ContentBased => {
+                self.content_based(tx, tenant_id, query).await
+            }
+            RecommendationAlgorithm::Hybrid => {
+                self.hybrid_recommendations(tx, tenant_id, query).await
+            }
+            RecommendationAlgorithm::Personalized => {
+                self.personalized_recommendations(tx, tenant_id, query).await
+            }
+            RecommendationAlgorithm::Popularity => {
+                self.popularity_recommendations(tx, tenant_id, query).await
+            }
+            RecommendationAlgorithm::Trending => {
+                self.trending_recommendations(tx, tenant_id, query).await
+            }
+        }
+    }
+
+    async fn collaborative_filtering(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+    ) -> Result<Vec<RecommendationItem>, RecommendationError> {
+        let buyer_id = query.buyer_id.ok_or_else(|| {
+            RecommendationError::Validation("buyer_id required for collaborative filtering".to_string())
+        })?;
+
+        let limit = query.limit.unwrap_or(20);
+        let offset = query.offset.unwrap_or(0);
+
+        // Find similar users and get their product interactions
+        let items = sqlx::query_as::<_, RecommendationItem>(
+            r#"
+            WITH similar_users AS (
+                SELECT 
+                    u2.user_id,
+                    COALESCE(
+                        (
+                            SELECT feature_vector <=> (
+                                SELECT feature_vector 
+                                FROM user_ml_features 
+                                WHERE tenant_id = $1 AND user_id = $2
+                            )
+                            FROM user_ml_features u2
+                            WHERE u2.tenant_id = $1 AND u2.user_id != $2
+                            ORDER BY feature_vector <=> (
+                                SELECT feature_vector 
+                                FROM user_ml_features 
+                                WHERE tenant_id = $1 AND user_id = $2
+                            )
+                            LIMIT 50
+                        ),
+                        0.5
+                    ) as similarity
+                FROM user_ml_features u2
+                WHERE tenant_id = $1 AND u2.user_id != $2
+                ORDER BY similarity ASC
+                LIMIT 50
+            ),
+            weighted_products AS (
+                SELECT 
+                    pi.product_id,
+                    p.category_id,
+                    SUM(su.similarity * pi.engagement_score) as weighted_score,
+                    COUNT(DISTINCT su.user_id) as user_count,
+                    AVG(pi.engagement_score) as avg_score
+                FROM similar_users su
+                JOIN product_interactions pi ON pi.user_id = su.user_id
+                JOIN products p ON p.id = pi.product_id AND p.tenant_id = $1
+                WHERE pi.product_id NOT IN (
+                    SELECT product_id 
+                    FROM product_interactions 
+                    WHERE user_id = $2 AND engagement_score > 0.5
+                )
+                GROUP BY pi.product_id, p.category_id
+            )
+            SELECT 
+                wp.product_id,
+                wp.category_id,
+                (wp.weighted_score / NULLIF(wp.user_count, 0)) as score,
+                'CollaborativeFiltering' as reason,
+                jsonb_build_object(
+                    'similar_users_count', wp.user_count,
+                    'avg_score', wp.avg_score,
+                    'recommendation_type', 'collaborative'
+                ) as metadata
+            FROM weighted_products wp
+            WHERE wp.weighted_score > 0
+            ORDER BY score DESC
+            LIMIT $3 OFFSET $4
+            "#
+        )
+        .bind(tenant_id)
+        .bind(buyer_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+        Ok(items)
+    }
+
+    async fn content_based(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+    ) -> Result<Vec<RecommendationItem>, RecommendationError> {
+        let seed_id = query.product_id.or(query.category_id).ok_or_else(|| {
+            RecommendationError::Validation("product_id or category_id required for content-based recommendations".to_string())
+        })?;
+
+        let limit = query.limit.unwrap_or(20);
+        let offset = query.offset.unwrap_or(0);
+
+        // Get item embeddings and find similar items
+        let items = sqlx::query_as::<_, RecommendationItem>(
+            r#"
+            WITH seed_vector AS (
+                SELECT feature_vector 
+                FROM product_ml_features 
+                WHERE tenant_id = $1 AND product_id = $2
+                LIMIT 1
+            ),
+            similar_products AS (
+                SELECT 
+                    pf.product_id,
+                    p.category_id,
+                    (1 - (pf.feature_vector <=> (SELECT feature_vector FROM seed_vector))) as similarity,
+                    ROW_NUMBER() OVER (PARTITION BY p.category_id ORDER BY (1 - (pf.feature_vector <=> (SELECT feature_vector FROM seed_vector))) DESC) as category_rank
+                FROM product_ml_features pf
+                JOIN products p ON p.id = pf.product_id AND p.tenant_id = $1
+                WHERE pf.product_id != $2
+                    AND (1 - (pf.feature_vector <=> (SELECT feature_vector FROM seed_vector))) > 0.3
+            )
+            SELECT 
+                sp.product_id,
+                sp.category_id,
+                sp.similarity as score,
+                'ContentBased' as reason,
+                jsonb_build_object(
+                    'similarity_score', sp.similarity,
+                    'category_rank', sp.category_rank,
+                    'recommendation_type', 'content'
+                ) as metadata
+            FROM similar_products sp
+            ORDER BY sp.similarity DESC
+            LIMIT $3 OFFSET $4
+            "#
+        )
+        .bind(tenant_id)
+        .bind(seed_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+        Ok(items)
+    }
+
+    async fn hybrid_recommendations(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+    ) -> Result<Vec<RecommendationItem>, RecommendationError> {
+        // Combine multiple algorithms
+        let collaborative = self.collaborative_filtering(tx, tenant_id, query).await
+            .unwrap_or_default();
+        let content = self.content_based(tx, tenant_id, query).await
+            .unwrap_or_default();
+        let popularity = self.popularity_recommendations(tx, tenant_id, query).await
+            .unwrap_or_default();
+        let trending = self.trending_recommendations(tx, tenant_id, query).await
+            .unwrap_or_default();
+
+        // Ensemble with weights
+        let mut ensemble_map: HashMap<Uuid, (f64, Vec<String>)> = HashMap::new();
+
+        for (weight, items) in [
+            (0.4, collaborative),
+            (0.3, content),
+            (0.2, popularity),
+            (0.1, trending),
+        ] {
+            for item in items {
+                let entry = ensemble_map.entry(item.product_id).or_insert((0.0, Vec::new()));
+                entry.0 += item.score * weight;
+                entry.1.push(format!("{:?}", item.reason));
+            }
+        }
+
+        let mut results: Vec<RecommendationItem> = ensemble_map
+            .into_iter()
+            .map(|(product_id, (score, reasons))| RecommendationItem {
+                product_id,
+                category_id: Uuid::nil(), // Will be filled later
+                score,
+                reason: RecommendationReason::Hybrid,
+                metadata: serde_json::json!({
+                    "ensemble_score": score,
+                    "reasons": reasons,
+                    "recommendation_type": "hybrid"
+                }),
+            })
+            .collect();
+
+        // Sort by score descending
+        results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+
+        // Apply limit and offset
+        let limit = query.limit.unwrap_or(20) as usize;
+        let offset = query.offset.unwrap_or(0) as usize;
+        results = results.into_iter()
+            .skip(offset)
+            .take(limit)
+            .collect();
+
+        Ok(results)
+    }
+
+    async fn personalized_recommendations(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+    ) -> Result<Vec<RecommendationItem>, RecommendationError> {
+        let buyer_id = query.buyer_id.ok_or_else(|| {
+            RecommendationError::Validation("buyer_id required for personalized recommendations".to_string())
+        })?;
+
+        let limit = query.limit.unwrap_or(20);
+        let offset = query.offset.unwrap_or(0);
+
+        // Get personalized recommendations using ML model
+        let items = sqlx::query_as::<_, RecommendationItem>(
+            r#"
+            WITH user_embedding AS (
+                SELECT feature_vector 
+                FROM user_ml_features 
+                WHERE tenant_id = $1 AND user_id = $2
+            ),
+            product_embeddings AS (
+                SELECT 
+                    pf.product_id,
+                    p.category_id,
+                    (1 - (pf.feature_vector <=> (SELECT feature_vector FROM user_embedding))) as similarity
+                FROM product_ml_features pf
+                JOIN products p ON p.id = pf.product_id AND p.tenant_id = $1
+            )
+            SELECT 
+                pe.product_id,
+                pe.category_id,
+                pe.similarity as score,
+                'Personalized' as reason,
+                jsonb_build_object(
+                    'similarity_score', pe.similarity,
+                    'recommendation_type', 'personalized'
+                ) as metadata
+            FROM product_embeddings pe
+            WHERE pe.similarity > 0.2
+            ORDER BY pe.similarity DESC
+            LIMIT $3 OFFSET $4
+            "#
+        )
+        .bind(tenant_id)
+        .bind(buyer_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+        Ok(items)
+    }
+
+    async fn popularity_recommendations(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+    ) -> Result<Vec<RecommendationItem>, RecommendationError> {
+        let limit = query.limit.unwrap_or(20);
+        let offset = query.offset.unwrap_or(0);
+
+        let items = sqlx::query_as::<_, RecommendationItem>(
+            r#"
+            SELECT 
+                p.id as product_id,
+                p.category_id,
+                (COALESCE(SUM(pi.engagement_score), 0) / NULLIF(COUNT(DISTINCT pi.user_id), 0)) as score,
+                'Popular' as reason,
+                jsonb_build_object(
+                    'view_count', COUNT(DISTINCT pi.user_id),
+                    'total_engagement', COALESCE(SUM(pi.engagement_score), 0),
+                    'recommendation_type', 'popularity'
+                ) as metadata
+            FROM products p
+            LEFT JOIN product_interactions pi ON pi.product_id = p.id
+            WHERE p.tenant_id = $1
+                AND p.created_at > NOW() - INTERVAL '30 days'
+            GROUP BY p.id, p.category_id
+            HAVING COUNT(DISTINCT pi.user_id) > 0
+            ORDER BY score DESC
+            LIMIT $2 OFFSET $3
+            "#
+        )
+        .bind(tenant_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+        Ok(items)
+    }
+
+    async fn trending_recommendations(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+    ) -> Result<Vec<RecommendationItem>, RecommendationError> {
+        let limit = query.limit.unwrap_or(20);
+        let offset = query.offset.unwrap_or(0);
+
+        let items = sqlx::query_as::<_, RecommendationItem>(
+            r#"
+            WITH daily_trend AS (
+                SELECT 
+                    p.id as product_id,
+                    p.category_id,
+                    COUNT(*) as daily_interactions,
+                    LAG(COUNT(*), 7) OVER (PARTITION BY p.id ORDER BY DATE(pi.created_at)) as week_ago_interactions,
+                    (COUNT(*) - LAG(COUNT(*), 7) OVER (PARTITION BY p.id ORDER BY DATE(pi.created_at))) as growth
+                FROM products p
+                JOIN product_interactions pi ON pi.product_id = p.id
+                WHERE p.tenant_id = $1
+                    AND pi.created_at > NOW() - INTERVAL '14 days'
+                    AND DATE(pi.created_at) > CURRENT_DATE - 7
+                GROUP BY p.id, p.category_id, DATE(pi.created_at)
+            )
+            SELECT 
+                dt.product_id,
+                dt.category_id,
+                (dt.daily_interactions * 0.7 + dt.growth * 0.3) as score,
+                'Trending' as reason,
+                jsonb_build_object(
+                    'daily_interactions', dt.daily_interactions,
+                    'growth', dt.growth,
+                    'recommendation_type', 'trending'
+                ) as metadata
+            FROM daily_trend dt
+            WHERE dt.growth > 0
+            ORDER BY score DESC
+            LIMIT $2 OFFSET $3
+            "#
+        )
+        .bind(tenant_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+        Ok(items)
+    }
+
+    async fn get_recommendation_count(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        query: &RecommendationQuery,
+    ) -> Result<i64, RecommendationError> {
+        // Simple count - in production, this would be more sophisticated
+        let count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(DISTINCT p.id)
+            FROM products p
+            WHERE p.tenant_id = $1
+                AND p.deleted_at IS NULL
+            "#
+        )
+        .bind(tenant_id)
+        .fetch_one(&mut **tx)
+        .await
+        .unwrap_or(0);
+
+        Ok(count)
+    }
+}
+
+// ============================================================================
+// Actix Handler
+// ============================================================================
+
+#[derive(Clone)]
+pub struct RecommendationHandler {
+    service: RecommendationService,
+}
+
+impl RecommendationHandler {
+    pub fn new(pool: PgPool, model_endpoint: String) -> Self {
+        Self {
+            service: RecommendationService::new(pool, model_endpoint),
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/recommendations/feed",
+    params(
+        ("buyer_id" = Option<Uuid>, Query, description = "Filter by user ID"),
+        ("category_id" = Option<Uuid>, Query, description = "Seed category for recommendations"),
+        ("product_id" = Option<Uuid>, Query, description = "Seed product for content-based recommendations"),
+        ("limit" = Option<i32>, Query, description = "Max results (default: 20, max: 100)"),
+        ("offset" = Option<i32>, Query, description = "Pagination offset"),
+        ("algorithm" = Option<RecommendationAlgorithm>, Query, description = "Algorithm to use"),
+        ("exclude_seen" = Option<bool>, Query, description = "Exclude previously seen items")
+    ),
+    responses(
+        (status = 200, description = "Recommendations feed", body = RecommendationsResponse),
+        (status = 400, description = "Bad request"),
+        (status = 401, description = "Unauthorized"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn get_personalized_feed(
+    pool: web::Data<PgPool>,
+    query: web::Query<RecommendationQuery>,
+    req: HttpRequest,
+) -> Result<impl Responder, RecommendationError> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| RecommendationError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    // Load model endpoint from config
+    let model_endpoint = std::env::var("ML_MODEL_ENDPOINT")
+        .unwrap_or_else(|_| "http://localhost:8000".to_string());
+
+    let handler = RecommendationHandler::new(pool.get_ref().clone(), model_endpoint);
+
+    let response = handler.service.get_personalized_feed(tenant_id, &query, &req).await?;
+
+    Ok(HttpResponse::Ok().json(response))
+}
+
+pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/recommendations")
+            .route("/feed", web::get().to(get_personalized_feed))
+            .route("/trending", web::get().to(get_trending_recommendations))
+            .route("/similar/{product_id}", web::get().to(get_similar_products))
+    );
+}
+
+#[utoipa::path(
+    get,
+    path = "/recommendations/trending",
+    params(
+        ("limit" = Option<i32>, Query, description = "Max results"),
+        ("category_id" = Option<Uuid>, Query, description = "Filter by category")
+    ),
+    responses(
+        (status = 200, description = "Trending recommendations", body = RecommendationsResponse)
+    )
+)]
+pub async fn get_trending_recommendations(
+    pool: web::Data<PgPool>,
+    query: web::Query<HashMap<String, String>>,
+    req: HttpRequest,
+) -> Result<impl Responder, RecommendationError> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| RecommendationError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let limit = query.get("limit")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20)
+        .min(100);
+
+    // Build trending query
+    let items = sqlx::query_as::<_, RecommendedItem>(
+        r#"
+        WITH daily_interactions AS (
+            SELECT 
+                p.id as product_id,
+                p.category_id,
+                COUNT(*) as interactions,
+                RANK() OVER (ORDER BY COUNT(*) DESC) as trend_rank
+            FROM products p
+            JOIN product_interactions pi ON pi.product_id = p.id
+            WHERE p.tenant_id = $1
+                AND pi.created_at > NOW() - INTERVAL '7 days'
+                AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
+            GROUP BY p.id, p.category_id
+        )
+        SELECT 
+            di.product_id,
+            di.category_id,
+            di.interactions::float as score,
+            'Trending' as reason,
+            jsonb_build_object(
+                'trend_rank', di.trend_rank,
+                'recommendation_type', 'trending'
+            ) as metadata,
+            di.trend_rank as rank
+        FROM daily_interactions di
+        ORDER BY di.trend_rank
+        LIMIT $3
+        "#
+    )
+    .bind(tenant_id)
+    .bind(query.get("category_id").and_then(|s| Uuid::parse_str(s).ok()))
+    .bind(limit)
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    Ok(HttpResponse::Ok().json(RecommendationsResponse {
+        algorithm_version: "v4.0_trending".to_string(),
+        algorithm: RecommendationAlgorithm::Trending,
+        items,
+        pagination: PaginationInfo {
+            limit,
+            offset: 0,
+            total: items.len() as i64,
+            pages: 1,
+        },
+        metadata: RecommendationMetadata {
+            computation_time_ms: 0,
+            cache_hit: false,
+            alternative_count: 0,
+            algorithm_version: "v4.0_trending".to_string(),
+            model_metadata: None,
+        },
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/recommendations/similar/{product_id}",
+    params(
+        ("product_id" = Uuid, Path, description = "Product ID to find similar items for"),
+        ("limit" = Option<i32>, Query, description = "Max results")
+    ),
+    responses(
+        (status = 200, description = "Similar products", body = RecommendationsResponse)
+    )
+)]
+pub async fn get_similar_products(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+    query: web::Query<HashMap<String, String>>,
+    req: HttpRequest,
+) -> Result<impl Responder, RecommendationError> {
+    let product_id = path.into_inner();
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| RecommendationError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let limit = query.get("limit")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(10)
+        .min(50);
+
+    let items = sqlx::query_as::<_, RecommendedItem>(
+        r#"
+        WITH seed_vector AS (
+            SELECT feature_vector 
+            FROM product_ml_features 
+            WHERE tenant_id = $1 AND product_id = $2
+        ),
+        similar_products AS (
+            SELECT 
+                pf.product_id,
+                p.category_id,
+                (1 - (pf.feature_vector <=> (SELECT feature_vector FROM seed_vector))) as similarity
+            FROM product_ml_features pf
+            JOIN products p ON p.id = pf.product_id AND p.tenant_id = $1
+            WHERE pf.product_id != $2
+                AND (1 - (pf.feature_vector <=> (SELECT feature_vector FROM seed_vector))) > 0.2
+            ORDER BY similarity DESC
+            LIMIT $3
+        )
+        SELECT 
+            sp.product_id,
+            sp.category_id,
+            sp.similarity as score,
+            'ContentBased' as reason,
+            jsonb_build_object(
+                'similarity_score', sp.similarity,
+                'recommendation_type', 'similar_products'
+            ) as metadata,
+            1 as rank
+        FROM similar_products sp
+        "#
+    )
+    .bind(tenant_id)
+    .bind(product_id)
+    .bind(limit)
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    Ok(HttpResponse::Ok().json(RecommendationsResponse {
+        algorithm_version: "v4.0_similarity".to_string(),
+        algorithm: RecommendationAlgorithm::ContentBased,
+        items,
+        pagination: PaginationInfo {
+            limit,
+            offset: 0,
+            total: items.len() as i64,
+            pages: 1,
+        },
+        metadata: RecommendationMetadata {
+            computation_time_ms: 0,
+            cache_hit: false,
+            alternative_count: 0,
+            algorithm_version: "v4.0_similarity".to_string(),
+            model_metadata: None,
+        },
+    }))
+}
+```
+
+## 2. Enhanced Reporting Service (`reporting.rs`)
+
+```rust
+use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder};
+use chrono::{DateTime, Utc, Duration};
+use platform::tenant::TenantContext;
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Postgres, Transaction, QueryBuilder, Row};
+use utoipa::ToSchema;
+use uuid::Uuid;
+use tracing::{info, error, warn};
+use serde_json::json;
+
+use crate::error::ReportError;
+use crate::models::*;
+
+// ============================================================================
+// Request/Response DTOs
+// ============================================================================
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateReportRequest {
+    pub name: String,
+    pub description: Option<String>,
+    pub report_type: ReportType,
+    pub configuration: ReportConfiguration,
+    pub schedule: Option<ReportSchedule>,
+    pub recipients: Option<Vec<String>>,
+    pub format: Option<ReportFormat>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub enum ReportType {
+    SalesAnalytics,
+    InventoryReport,
+    SupplierPerformance,
+    CustomerInsights,
+    FinancialSummary,
+    MarketingAnalytics,
+    Custom,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub struct ReportConfiguration {
+    pub date_range: DateRange,
+    pub metrics: Vec<String>,
+    pub dimensions: Vec<String>,
+    pub filters: serde_json::Value,
+    pub aggregations: Vec<Aggregation>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub struct DateRange {
+    pub start_date: DateTime<Utc>,
+    pub end_date: DateTime<Utc>,
+    pub granularity: TimeGranularity,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub enum TimeGranularity {
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub struct Aggregation {
+    pub field: String,
+    pub function: AggregationFunction,
+    pub alias: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub enum AggregationFunction {
+    Sum,
+    Avg,
+    Count,
+    Min,
+    Max,
+    Median,
+    StdDev,
+    Percentile(f64),
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub struct ReportSchedule {
+    pub frequency: ScheduleFrequency,
+    pub day_of_week: Option<u8>,
+    pub day_of_month: Option<u8>,
+    pub hour: Option<u8>,
+    pub minute: Option<u8>,
+    pub timezone: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub enum ScheduleFrequency {
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+    Quarterly,
+    Custom,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, ToSchema)]
+pub enum ReportFormat {
+    Pdf,
+    Excel,
+    Csv,
+    Json,
+    Html,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReportResponse {
+    pub id: Uuid,
+    pub name: String,
+    pub report_type: ReportType,
+    pub status: ReportStatus,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub schedule: Option<ReportSchedule>,
+    pub last_generated: Option<DateTime<Utc>>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub enum ReportStatus {
+    Draft,
+    Active,
+    Archived,
+    Failed,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TaskResponse {
+    pub task_id: Uuid,
+    pub report_id: Uuid,
+    pub status: TaskStatus,
+    pub progress: Option<f32>,
+    pub created_at: DateTime<Utc>,
+    pub estimated_completion: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub enum TaskStatus {
+    Pending,
+    Processing,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReportDataResponse {
+    pub report_id: Uuid,
+    pub data: serde_json::Value,
+    pub metadata: ReportMetadata,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReportMetadata {
+    pub generated_at: DateTime<Utc>,
+    pub generation_time_ms: i64,
+    pub row_count: i64,
+    pub query: String,
+    pub parameters: serde_json::Value,
+}
+
+// ============================================================================
+// Report Service
+// ============================================================================
+
+#[derive(Clone)]
+pub struct ReportService {
+    pool: PgPool,
+    report_generator: ReportGenerator,
+    cache: std::sync::Arc<CacheService>,
+}
+
+impl ReportService {
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            pool: pool.clone(),
+            report_generator: ReportGenerator::new(pool),
+            cache: std::sync::Arc::new(CacheService::new()),
+        }
+    }
+
+    pub async fn create_report(
+        &self,
+        tenant_id: Uuid,
+        req: &CreateReportRequest,
+    ) -> Result<ReportResponse, ReportError> {
+        let report_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        let mut tx = self.pool.begin().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let schedule = req.schedule.clone().map(|s| serde_json::to_value(s).unwrap_or_default());
+        let recipients = req.recipients.clone().map(|r| serde_json::to_value(r).unwrap_or_default());
+
+        let query = r#"
+            INSERT INTO saved_reports (
+                id, tenant_id, name, description, report_type, configuration,
+                schedule, recipients, format, status, created_at, updated_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Draft', $10, $10)
+            RETURNING 
+                id, name, report_type, status, created_at, updated_at,
+                schedule, last_generated
+        "#;
+
+        let format = req.format.clone().unwrap_or(ReportFormat::Json);
+
+        let row = sqlx::query_as::<_, (Uuid, String, ReportType, ReportStatus, DateTime<Utc>, DateTime<Utc>, Option<serde_json::Value>, Option<DateTime<Utc>>)>(query)
+            .bind(report_id)
+            .bind(tenant_id)
+            .bind(&req.name)
+            .bind(&req.description)
+            .bind(&req.report_type)
+            .bind(&req.configuration)
+            .bind(&schedule)
+            .bind(&recipients)
+            .bind(&format)
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        tx.commit().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        Ok(ReportResponse {
+            id: row.0,
+            name: row.1,
+            report_type: row.2,
+            status: row.3,
+            created_at: row.4,
+            updated_at: row.5,
+            schedule: row.6.and_then(|s| serde_json::from_value(s).ok()),
+            last_generated: row.7,
+            url: None,
+        })
+    }
+
+    pub async fn generate_report(
+        &self,
+        report_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<TaskResponse, ReportError> {
+        let task_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        let mut tx = self.pool.begin().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        // Get report configuration
+        let config: serde_json::Value = sqlx::query_scalar(
+            r#"
+            SELECT configuration 
+            FROM saved_reports 
+            WHERE id = $1 AND tenant_id = $2
+            "#
+        )
+        .bind(report_id)
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        // Create task
+        sqlx::query(
+            r#"
+            INSERT INTO report_generation_tasks (
+                id, tenant_id, report_id, status, created_at, updated_at
+            ) VALUES ($1, $2, $3, 'Pending', $4, $4)
+            "#
+        )
+        .bind(task_id)
+        .bind(tenant_id)
+        .bind(report_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        tx.commit().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        // Spawn background task for report generation
+        let pool = self.pool.clone();
+        let report_generator = self.report_generator.clone();
+        tokio::spawn(async move {
+            if let Err(e) = report_generator.generate_report(task_id, report_id, tenant_id).await {
+                error!("Report generation failed for {}: {}", report_id, e);
+                // Update task status
+                let mut tx = pool.begin().await.unwrap();
+                sqlx::query(
+                    r#"
+                    UPDATE report_generation_tasks 
+                    SET status = 'Failed', error_message = $1, updated_at = NOW()
+                    WHERE id = $2
+                    "#
+                )
+                .bind(e.to_string())
+                .bind(task_id)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+            }
+        });
+
+        Ok(TaskResponse {
+            task_id,
+            report_id,
+            status: TaskStatus::Pending,
+            progress: Some(0.0),
+            created_at: now,
+            estimated_completion: Some(now + Duration::minutes(5)),
+        })
+    }
+
+    pub async fn get_report_status(
+        &self,
+        report_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<ReportResponse, ReportError> {
+        let mut tx = self.pool.begin().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let row = sqlx::query_as::<_, (Uuid, String, ReportType, ReportStatus, DateTime<Utc>, DateTime<Utc>, Option<serde_json::Value>, Option<DateTime<Utc>>)>(
+            r#"
+            SELECT 
+                id, name, report_type, status, created_at, updated_at,
+                schedule, last_generated
+            FROM saved_reports 
+            WHERE id = $1 AND tenant_id = $2
+            "#
+        )
+        .bind(report_id)
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        tx.rollback().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        Ok(ReportResponse {
+            id: row.0,
+            name: row.1,
+            report_type: row.2,
+            status: row.3,
+            created_at: row.4,
+            updated_at: row.5,
+            schedule: row.6.and_then(|s| serde_json::from_value(s).ok()),
+            last_generated: row.7,
+            url: None,
+        })
+    }
+
+    pub async fn delete_report(
+        &self,
+        report_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<(), ReportError> {
+        let mut tx = self.pool.begin().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        sqlx::query(
+            r#"
+            DELETE FROM saved_reports 
+            WHERE id = $1 AND tenant_id = $2
+            "#
+        )
+        .bind(report_id)
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        tx.commit().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        Ok(())
+    }
+}
+
+// ============================================================================
+// Report Generator
+// ============================================================================
+
+#[derive(Clone)]
+pub struct ReportGenerator {
+    pool: PgPool,
+}
+
+impl ReportGenerator {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn generate_report(
+        &self,
+        task_id: Uuid,
+        report_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<(), ReportError> {
+        let start_time = std::time::Instant::now();
+        let mut tx = self.pool.begin().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        // Get report configuration
+        let row = sqlx::query(
+            r#"
+            SELECT 
+                name, report_type, configuration, format
+            FROM saved_reports 
+            WHERE id = $1 AND tenant_id = $2
+            "#
+        )
+        .bind(report_id)
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let report_name: String = row.get("name");
+        let report_type: String = row.get("report_type");
+        let config: serde_json::Value = row.get("configuration");
+        let format: Option<String> = row.get("format");
+
+        // Build and execute query based on report type
+        let data = self.build_report_data(&mut tx, tenant_id, &report_type, &config).await?;
+
+        // Generate report in requested format
+        let report_data = self.format_report_data(&data, &format.unwrap_or_else(|| "json".to_string()))?;
+
+        // Store report data
+        sqlx::query(
+            r#"
+            INSERT INTO report_data (
+                report_id, data, generated_at, format
+            ) VALUES ($1, $2, $3, $4)
+            "#
+        )
+        .bind(report_id)
+        .bind(&report_data)
+        .bind(Utc::now())
+        .bind(&format)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        // Update report
+        sqlx::query(
+            r#"
+            UPDATE saved_reports 
+            SET status = 'Active', last_generated = NOW(), updated_at = NOW()
+            WHERE id = $1
+            "#
+        )
+        .bind(report_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        // Update task
+        let generation_time = start_time.elapsed().as_millis() as i64;
+        sqlx::query(
+            r#"
+            UPDATE report_generation_tasks 
+            SET status = 'Completed', completed_at = NOW(), updated_at = NOW(),
+                generation_time_ms = $1, row_count = $2
+            WHERE id = $3
+            "#
+        )
+        .bind(generation_time)
+        .bind(data.as_array().map(|a| a.len() as i64).unwrap_or(0))
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        tx.commit().await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        info!("Report generated: {} ({}) in {}ms", report_name, report_id, generation_time);
+        Ok(())
+    }
+
+    async fn build_report_data(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        report_type: &str,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        match report_type {
+            "SalesAnalytics" => self.build_sales_analytics(tx, tenant_id, config).await,
+            "InventoryReport" => self.build_inventory_report(tx, tenant_id, config).await,
+            "SupplierPerformance" => self.build_supplier_performance(tx, tenant_id, config).await,
+            "CustomerInsights" => self.build_customer_insights(tx, tenant_id, config).await,
+            "FinancialSummary" => self.build_financial_summary(tx, tenant_id, config).await,
+            "MarketingAnalytics" => self.build_marketing_analytics(tx, tenant_id, config).await,
+            _ => self.build_custom_report(tx, tenant_id, config).await,
+        }
+    }
+
+    async fn build_sales_analytics(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        let start_date = config["date_range"]["start_date"].as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .ok_or_else(|| ReportError::Validation("Invalid start_date".to_string()))?
+            .with_timezone(&chrono::Utc);
+
+        let end_date = config["date_range"]["end_date"].as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .ok_or_else(|| ReportError::Validation("Invalid end_date".to_string()))?
+            .with_timezone(&chrono::Utc);
+
+        let granularity = config["date_range"]["granularity"].as_str()
+            .unwrap_or("day");
+
+        let dimensions: Vec<String> = config["dimensions"]
+            .as_array()
+            .unwrap_or(&vec![])
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
+
+        let metrics: Vec<String> = config["metrics"]
+            .as_array()
+            .unwrap_or(&vec![])
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
+
+        let mut query = String::from(
+            r#"
+            SELECT 
+                DATE_TRUNC($1, o.created_at) as period,
+                COUNT(DISTINCT o.id) as order_count,
+                COUNT(DISTINCT o.customer_id) as customer_count,
+                SUM(o.total_amount) as total_revenue,
+                AVG(o.total_amount) as avg_order_value,
+                SUM(o.total_amount - o.cost_amount) as total_profit,
+                AVG(o.total_amount - o.cost_amount) as avg_profit
+            FROM orders o
+            WHERE o.tenant_id = $2
+                AND o.created_at BETWEEN $3 AND $4
+                AND o.status = 'completed'
+            GROUP BY period
+            ORDER BY period ASC
+            "#
+        );
+
+        // Add dimensions if specified
+        if !dimensions.is_empty() {
+            let dim_str = dimensions.join(", ");
+            query = format!(
+                r#"
+                SELECT 
+                    DATE_TRUNC($1, o.created_at) as period,
+                    {dim_str},
+                    COUNT(DISTINCT o.id) as order_count,
+                    COUNT(DISTINCT o.customer_id) as customer_count,
+                    SUM(o.total_amount) as total_revenue,
+                    AVG(o.total_amount) as avg_order_value,
+                    SUM(o.total_amount - o.cost_amount) as total_profit,
+                    AVG(o.total_amount - o.cost_amount) as avg_profit
+                FROM orders o
+                LEFT JOIN order_items oi ON oi.order_id = o.id
+                LEFT JOIN products p ON p.id = oi.product_id
+                WHERE o.tenant_id = $2
+                    AND o.created_at BETWEEN $3 AND $4
+                    AND o.status = 'completed'
+                GROUP BY period, {dim_str}
+                ORDER BY period ASC, {dim_str}
+                "#
+            );
+        }
+
+        let rows = sqlx::query(&query)
+            .bind(granularity)
+            .bind(tenant_id)
+            .bind(start_date)
+            .bind(end_date)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        // Convert rows to JSON
+        let mut results = Vec::new();
+        for row in rows {
+            let mut record = serde_json::Map::new();
+            for (idx, col) in row.columns().iter().enumerate() {
+                let value: serde_json::Value = match col.name() {
+                    "period" => row.get::<DateTime<Utc>, _>(idx).to_rfc3339().into(),
+                    "order_count" | "customer_count" => row.get::<i64, _>(idx).into(),
+                    _ => {
+                        let v: serde_json::Value = row.get(idx);
+                        v
+                    }
+                };
+                record.insert(col.name().to_string(), value);
+            }
+            results.push(serde_json::Value::Object(record));
+        }
+
+        Ok(serde_json::Value::Array(results))
+    }
+
+    async fn build_inventory_report(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT 
+                p.id as product_id,
+                p.name as product_name,
+                p.sku,
+                i.stock,
+                i.reserved,
+                i.stock - i.reserved as available,
+                i.price,
+                p.category_id,
+                c.name as category_name,
+                i.last_synced_at
+            FROM products p
+            JOIN inventory_items i ON i.product_id = p.id
+            LEFT JOIN categories c ON c.id = p.category_id
+            WHERE p.tenant_id = $1
+                AND p.deleted_at IS NULL
+            ORDER BY available ASC
+            "#
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(json!({
+                "product_id": row.get::<Uuid, _>("product_id"),
+                "product_name": row.get::<String, _>("product_name"),
+                "sku": row.get::<String, _>("sku"),
+                "stock": row.get::<i32, _>("stock"),
+                "reserved": row.get::<i32, _>("reserved"),
+                "available": row.get::<i32, _>("available"),
+                "price": row.get::<i64, _>("price"),
+                "category_name": row.get::<String, _>("category_name"),
+                "last_synced": row.get::<DateTime<Utc>, _>("last_synced_at"),
+            }));
+        }
+
+        Ok(serde_json::Value::Array(results))
+    }
+
+    async fn build_supplier_performance(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        let start_date = config["date_range"]["start_date"].as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&chrono::Utc))
+            .unwrap_or_else(|| Utc::now() - Duration::days(30));
+
+        let end_date = config["date_range"]["end_date"].as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&chrono::Utc))
+            .unwrap_or_else(Utc::now);
+
+        let rows = sqlx::query(
+            r#"
+            SELECT 
+                s.id as supplier_id,
+                s.legal_name,
+                s.kyc_status,
+                COUNT(DISTINCT o.id) as order_count,
+                SUM(o.total_amount) as total_revenue,
+                AVG(o.rating) as avg_rating,
+                AVG(o.delivery_time_hours) as avg_delivery_time,
+                COUNT(DISTINCT CASE WHEN o.status = 'completed' THEN o.id END) as completed_orders,
+                COUNT(DISTINCT CASE WHEN o.status = 'cancelled' THEN o.id END) as cancelled_orders,
+                AVG(o.total_amount) as avg_order_value,
+                MAX(o.created_at) as last_order_date
+            FROM suppliers s
+            LEFT JOIN products p ON p.supplier_id = s.id
+            LEFT JOIN order_items oi ON oi.product_id = p.id
+            LEFT JOIN orders o ON o.id = oi.order_id
+            WHERE s.tenant_id = $1
+                AND o.created_at BETWEEN $2 AND $3
+            GROUP BY s.id, s.legal_name, s.kyc_status
+            ORDER BY total_revenue DESC
+            "#
+        )
+        .bind(tenant_id)
+        .bind(start_date)
+        .bind(end_date)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(json!({
+                "supplier_id": row.get::<Uuid, _>("supplier_id"),
+                "legal_name": row.get::<String, _>("legal_name"),
+                "kyc_status": row.get::<String, _>("kyc_status"),
+                "order_count": row.get::<i64, _>("order_count"),
+                "total_revenue": row.get::<i64, _>("total_revenue"),
+                "avg_rating": row.get::<f64, _>("avg_rating"),
+                "avg_delivery_time": row.get::<f64, _>("avg_delivery_time"),
+                "completed_orders": row.get::<i64, _>("completed_orders"),
+                "cancelled_orders": row.get::<i64, _>("cancelled_orders"),
+                "avg_order_value": row.get::<f64, _>("avg_order_value"),
+                "last_order_date": row.get::<DateTime<Utc>, _>("last_order_date"),
+            }));
+        }
+
+        Ok(serde_json::Value::Array(results))
+    }
+
+    async fn build_customer_insights(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        let start_date = config["date_range"]["start_date"].as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&chrono::Utc))
+            .unwrap_or_else(|| Utc::now() - Duration::days(90));
+
+        let end_date = config["date_range"]["end_date"].as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&chrono::Utc))
+            .unwrap_or_else(Utc::now);
+
+        let rows = sqlx::query(
+            r#"
+            WITH customer_orders AS (
+                SELECT 
+                    c.id as customer_id,
+                    c.email,
+                    c.name,
+                    COUNT(DISTINCT o.id) as order_count,
+                    SUM(o.total_amount) as total_spent,
+                    AVG(o.total_amount) as avg_order_value,
+                    MAX(o.created_at) as last_order_date,
+                    MIN(o.created_at) as first_order_date
+                FROM customers c
+                JOIN orders o ON o.customer_id = c.id
+                WHERE c.tenant_id = $1
+                    AND o.created_at BETWEEN $2 AND $3
+                    AND o.status = 'completed'
+                GROUP BY c.id, c.email, c.name
+            )
+            SELECT 
+                customer_id,
+                email,
+                name,
+                order_count,
+                total_spent,
+                avg_order_value,
+                last_order_date,
+                first_order_date,
+                EXTRACT(DAY FROM (last_order_date - first_order_date)) as customer_lifetime_days,
+                CASE 
+                    WHEN order_count > 10 THEN 'VIP'
+                    WHEN order_count > 5 THEN 'Regular'
+                    ELSE 'New'
+                END as customer_segment
+            FROM customer_orders
+            ORDER BY total_spent DESC
+            "#
+        )
+        .bind(tenant_id)
+        .bind(start_date)
+        .bind(end_date)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(json!({
+                "customer_id": row.get::<Uuid, _>("customer_id"),
+                "email": row.get::<String, _>("email"),
+                "name": row.get::<String, _>("name"),
+                "order_count": row.get::<i64, _>("order_count"),
+                "total_spent": row.get::<i64, _>("total_spent"),
+                "avg_order_value": row.get::<f64, _>("avg_order_value"),
+                "last_order_date": row.get::<DateTime<Utc>, _>("last_order_date"),
+                "first_order_date": row.get::<DateTime<Utc>, _>("first_order_date"),
+                "customer_lifetime_days": row.get::<f64, _>("customer_lifetime_days"),
+                "customer_segment": row.get::<String, _>("customer_segment"),
+            }));
+        }
+
+        Ok(serde_json::Value::Array(results))
+    }
+
+    async fn build_financial_summary(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT 
+                DATE_TRUNC('month', created_at) as period,
+                SUM(total_amount) as total_revenue,
+                SUM(total_amount - cost_amount) as total_profit,
+                SUM(cost_amount) as total_cost,
+                AVG(total_amount) as avg_revenue,
+                COUNT(DISTINCT o.id) as transaction_count,
+                SUM(payment_processing_fee) as processing_fees,
+                SUM(platform_fee) as platform_fees
+            FROM orders o
+            WHERE o.tenant_id = $1
+                AND o.status = 'completed'
+                AND o.created_at > NOW() - INTERVAL '1 year'
+            GROUP BY period
+            ORDER BY period DESC
+            "#
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(json!({
+                "period": row.get::<DateTime<Utc>, _>("period"),
+                "total_revenue": row.get::<i64, _>("total_revenue"),
+                "total_profit": row.get::<i64, _>("total_profit"),
+                "total_cost": row.get::<i64, _>("total_cost"),
+                "avg_revenue": row.get::<f64, _>("avg_revenue"),
+                "transaction_count": row.get::<i64, _>("transaction_count"),
+                "processing_fees": row.get::<i64, _>("processing_fees"),
+                "platform_fees": row.get::<i64, _>("platform_fees"),
+            }));
+        }
+
+        Ok(serde_json::Value::Array(results))
+    }
+
+    async fn build_marketing_analytics(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT 
+                m.campaign_id,
+                m.name as campaign_name,
+                m.source,
+                DATE_TRUNC('day', e.timestamp) as day,
+                COUNT(DISTINCT e.user_id) as unique_users,
+                COUNT(e.id) as total_events,
+                COUNT(DISTINCT e.session_id) as sessions,
+                COUNT(DISTINCT CASE WHEN e.event_type = 'click' THEN e.id END) as clicks,
+                COUNT(DISTINCT CASE WHEN e.event_type = 'conversion' THEN e.id END) as conversions,
+                COUNT(DISTINCT CASE WHEN e.event_type = 'purchase' THEN e.id END) as purchases,
+                SUM(CASE WHEN e.event_type = 'purchase' THEN e.value ELSE 0 END) as revenue
+            FROM marketing_events e
+            JOIN marketing_campaigns m ON m.id = e.campaign_id
+            WHERE m.tenant_id = $1
+                AND e.timestamp > NOW() - INTERVAL '30 days'
+            GROUP BY m.campaign_id, m.name, m.source, day
+            ORDER BY day DESC
+            "#
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            let unique_users: i64 = row.get("unique_users");
+            let clicks: i64 = row.get("clicks");
+            let conversions: i64 = row.get("conversions");
+            let purchases: i64 = row.get("purchases");
+
+            results.push(json!({
+                "campaign_id": row.get::<Uuid, _>("campaign_id"),
+                "campaign_name": row.get::<String, _>("campaign_name"),
+                "source": row.get::<String, _>("source"),
+                "day": row.get::<DateTime<Utc>, _>("day"),
+                "unique_users": unique_users,
+                "total_events": row.get::<i64, _>("total_events"),
+                "sessions": row.get::<i64, _>("sessions"),
+                "clicks": clicks,
+                "conversions": conversions,
+                "purchases": purchases,
+                "revenue": row.get::<i64, _>("revenue"),
+                "click_through_rate": if unique_users > 0 { clicks as f64 / unique_users as f64 } else { 0.0 },
+                "conversion_rate": if clicks > 0 { conversions as f64 / clicks as f64 } else { 0.0 },
+                "purchase_rate": if conversions > 0 { purchases as f64 / conversions as f64 } else { 0.0 },
+            }));
+        }
+
+        Ok(serde_json::Value::Array(results))
+    }
+
+    async fn build_custom_report(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        config: &serde_json::Value,
+    ) -> Result<serde_json::Value, ReportError> {
+        let query = config["query"].as_str()
+            .ok_or_else(|| ReportError::Validation("Custom query required".to_string()))?;
+
+        // Sanitize query - in production, use parameterized queries
+        let rows = sqlx::query(query)
+            .bind(tenant_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| ReportError::Database(e.to_string()))?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            let mut record = serde_json::Map::new();
+            for (idx, col) in row.columns().iter().enumerate() {
+                let value: serde_json::Value = row.get(idx);
+                record.insert(col.name().to_string(), value);
+            }
+            results.push(serde_json::Value::Object(record));
+        }
+
+        Ok(serde_json::Value::Array(results))
+    }
+
+    fn format_report_data(
+        &self,
+        data: &serde_json::Value,
+        format: &str,
+    ) -> Result<serde_json::Value, ReportError> {
+        // For now, just return JSON
+        Ok(data.clone())
+    }
+}
+
+// ============================================================================
+// Cache Service
+// ============================================================================
+
+#[derive(Clone)]
+pub struct CacheService {
+    cache: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>>,
+}
+
+impl CacheService {
+    pub fn new() -> Self {
+        Self {
+            cache: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+
+    pub async fn get(&self, key: &str) -> Option<String> {
+        let mut cache = self.cache.lock().await;
+        if let Some((value, timestamp)) = cache.get(key) {
+            if timestamp.elapsed() < std::time::Duration::from_secs(300) {
+                return Some(value.clone());
+            }
+            cache.remove(key);
+        }
+        None
+    }
+
+    pub async fn set(&self, key: &str, value: &str, ttl_seconds: u64) {
+        let mut cache = self.cache.lock().await;
+        cache.insert(
+            key.to_string(),
+            (value.to_string(), std::time::Instant::now()),
+        );
+        // Cleanup expired entries
+        let now = std::time::Instant::now();
+        cache.retain(|_, (_, timestamp)| timestamp.elapsed() < std::time::Duration::from_secs(ttl_seconds));
+    }
+
+    pub async fn invalidate(&self, pattern: &str) {
+        let mut cache = self.cache.lock().await;
+        cache.retain(|key, _| !key.contains(pattern));
+    }
+}
+
+// ============================================================================
+// Actix Handlers
+// ============================================================================
+
+#[utoipa::path(
+    post,
+    path = "/reports",
+    request_body = CreateReportRequest,
+    responses(
+        (status = 201, description = "Report created", body = ReportResponse),
+        (status = 400, description = "Bad request"),
+        (status = 401, description = "Unauthorized"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn create_report(
+    pool: web::Data<PgPool>,
+    req_body: web::Json<CreateReportRequest>,
+    req: HttpRequest,
+) -> Result<impl Responder, ReportError> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| ReportError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let service = ReportService::new(pool.get_ref().clone());
+    let response = service.create_report(tenant_id, &req_body).await?;
+
+    Ok(HttpResponse::Created().json(response))
+}
+
+#[utoipa::path(
+    post,
+    path = "/reports/{report_id}/generate",
+    responses(
+        (status = 202, description = "Report generation queued", body = TaskResponse),
+        (status = 404, description = "Report not found"),
+        (status = 401, description = "Unauthorized"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn generate_report_now(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+    req: HttpRequest,
+) -> Result<impl Responder, ReportError> {
+    let report_id = path.into_inner();
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| ReportError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let service = ReportService::new(pool.get_ref().clone());
+    let response = service.generate_report(report_id, tenant_id).await?;
+
+    Ok(HttpResponse::Accepted().json(response))
+}
+
+#[utoipa::path(
+    get,
+    path = "/reports/{report_id}",
+    responses(
+        (status = 200, description = "Report details", body = ReportResponse),
+        (status = 404, description = "Report not found"),
+        (status = 401, description = "Unauthorized")
+    )
+)]
+pub async fn get_report(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+    req: HttpRequest,
+) -> Result<impl Responder, ReportError> {
+    let report_id = path.into_inner();
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| ReportError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let service = ReportService::new(pool.get_ref().clone());
+    let response = service.get_report_status(report_id, tenant_id).await?;
+
+    Ok(HttpResponse::Ok().json(response))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/reports/{report_id}",
+    responses(
+        (status = 204, description = "Report deleted"),
+        (status = 404, description = "Report not found"),
+        (status = 401, description = "Unauthorized")
+    )
+)]
+pub async fn delete_report(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+    req: HttpRequest,
+) -> Result<impl Responder, ReportError> {
+    let report_id = path.into_inner();
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| ReportError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let service = ReportService::new(pool.get_ref().clone());
+    service.delete_report(report_id, tenant_id).await?;
+
+    Ok(HttpResponse::NoContent().finish())
+}
+
+#[utoipa::path(
+    get,
+    path = "/reports/{report_id}/data",
+    responses(
+        (status = 200, description = "Report data", body = ReportDataResponse),
+        (status = 404, description = "Report not found"),
+        (status = 401, description = "Unauthorized")
+    )
+)]
+pub async fn get_report_data(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+    req: HttpRequest,
+) -> Result<impl Responder, ReportError> {
+    let report_id = path.into_inner();
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| ReportError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let mut tx = pool.begin().await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+    let row = sqlx::query(
+        r#"
+        SELECT data, generated_at
+        FROM report_data
+        WHERE report_id = $1
+        ORDER BY generated_at DESC
+        LIMIT 1
+        "#
+    )
+    .bind(report_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| ReportError::Database(e.to_string()))?
+    .ok_or_else(|| ReportError::NotFound("Report data not found".to_string()))?;
+
+    let data: serde_json::Value = row.get("data");
+    let generated_at: DateTime<Utc> = row.get("generated_at");
+
+    tx.rollback().await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+    Ok(HttpResponse::Ok().json(ReportDataResponse {
+        report_id,
+        data,
+        metadata: ReportMetadata {
+            generated_at,
+            generation_time_ms: 0,
+            row_count: data.as_array().map(|a| a.len() as i64).unwrap_or(0),
+            query: "".to_string(),
+            parameters: json!({}),
+        },
+    }))
+}
+
+pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/reports")
+            .route("", web::post().to(create_report))
+            .route("/{report_id}/generate", web::post().to(generate_report_now))
+            .route("/{report_id}", web::get().to(get_report))
+            .route("/{report_id}", web::delete().to(delete_report))
+            .route("/{report_id}/data", web::get().to(get_report_data))
+            .route("/list", web::get().to(list_reports))
+    );
+}
+
+#[utoipa::path(
+    get,
+    path = "/reports/list",
+    params(
+        ("page" = Option<i32>, Query, description = "Page number"),
+        ("per_page" = Option<i32>, Query, description = "Items per page"),
+        ("status" = Option<ReportStatus>, Query, description = "Filter by status"),
+        ("type" = Option<ReportType>, Query, description = "Filter by report type")
+    ),
+    responses(
+        (status = 200, description = "List of reports", body = Vec<ReportResponse>)
+    )
+)]
+pub async fn list_reports(
+    pool: web::Data<PgPool>,
+    query: web::Query<HashMap<String, String>>,
+    req: HttpRequest,
+) -> Result<impl Responder, ReportError> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| ReportError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let page: i64 = query.get("page").and_then(|s| s.parse().ok()).unwrap_or(1);
+    let per_page: i64 = query.get("per_page").and_then(|s| s.parse().ok()).unwrap_or(20).min(100);
+    let offset = (page - 1) * per_page;
+
+    let mut query_builder = sqlx::query_as::<_, (Uuid, String, ReportType, ReportStatus, DateTime<Utc>, DateTime<Utc>, Option<serde_json::Value>, Option<DateTime<Utc>>)>(
+        r#"
+        SELECT 
+            id, name, report_type, status, created_at, updated_at,
+            schedule, last_generated
+        FROM saved_reports 
+        WHERE tenant_id = $1
+        "#
+    );
+
+    let mut params = 2;
+    if let Some(status) = query.get("status") {
+        let status_str = format!("${}", params);
+        query_builder = sqlx::query_as(&format!(
+            "{} AND status = {}",
+            query_builder.sql(),
+            status_str
+        ));
+        query_builder = query_builder.bind(status);
+        params += 1;
+    }
+
+    if let Some(report_type) = query.get("type") {
+        let type_str = format!("${}", params);
+        query_builder = sqlx::query_as(&format!(
+            "{} AND report_type = {}",
+            query_builder.sql(),
+            type_str
+        ));
+        query_builder = query_builder.bind(report_type);
+        params += 1;
+    }
+
+    let final_query = format!(
+        "{} ORDER BY created_at DESC LIMIT ${} OFFSET ${}",
+        query_builder.sql(),
+        params,
+        params + 1
+    );
+    query_builder = sqlx::query_as(&final_query);
+    query_builder = query_builder.bind(tenant_id);
+    query_builder = query_builder.bind(per_page);
+    query_builder = query_builder.bind(offset);
+
+    let rows = query_builder
+        .fetch_all(pool.get_ref())
+        .await
+        .map_err(|e| ReportError::Database(e.to_string()))?;
+
+    let reports: Vec<ReportResponse> = rows
+        .into_iter()
+        .map(|row| ReportResponse {
+            id: row.0,
+            name: row.1,
+            report_type: row.2,
+            status: row.3,
+            created_at: row.4,
+            updated_at: row.5,
+            schedule: row.6.and_then(|s| serde_json::from_value(s).ok()),
+            last_generated: row.7,
+            url: None,
+        })
+        .collect();
+
+    Ok(HttpResponse::Ok().json(reports))
+}
+```
+
+## 3. Enhanced Error Handling (`error.rs`)
+
+```rust
+use actix_web::{HttpResponse, ResponseError};
+use thiserror::Error;
+use uuid::Uuid;
+use serde_json::json;
+
+#[derive(Error, Debug)]
+pub enum RecommendationError {
+    #[error("Internal server error: {0}")]
+    Internal(String),
+    
+    #[error("Bad request: {0}")]
+    BadRequest(String),
+    
+    #[error("Validation error: {0}")]
+    Validation(String),
+    
+    #[error("Not found")]
+    NotFound,
+    
+    #[error("Unauthorized: {0}")]
+    Unauthorized(String),
+    
+    #[error("External service error: {0}")]
+    ExternalService(String),
+    
+    #[error("Database error: {0}")]
+    Database(String),
+    
+    #[error("Rate limited")]
+    RateLimited,
+    
+    #[error("Cache error: {0}")]
+    CacheError(String),
+}
+
+impl ResponseError for RecommendationError {
+    fn error_response(&self) -> HttpResponse {
+        match self {
+            RecommendationError::Internal(msg) => {
+                tracing::error!("Internal error: {}", msg);
+                HttpResponse::InternalServerError().json(json!({
+                    "error": "internal_server_error",
+                    "message": "An internal error occurred",
+                    "details": msg
+                }))
+            }
+            RecommendationError::BadRequest(msg) => {
+                HttpResponse::BadRequest().json(json!({
+                    "error": "bad_request",
+                    "message": msg
+                }))
+            }
+            RecommendationError::Validation(msg) => {
+                HttpResponse::BadRequest().json(json!({
+                    "error": "validation_error",
+                    "message": msg
+                }))
+            }
+            RecommendationError::NotFound => {
+                HttpResponse::NotFound().json(json!({
+                    "error": "not_found",
+                    "message": "Resource not found"
+                }))
+            }
+            RecommendationError::Unauthorized(msg) => {
+                HttpResponse::Unauthorized().json(json!({
+                    "error": "unauthorized",
+                    "message": msg
+                }))
+            }
+            RecommendationError::ExternalService(msg) => {
+                tracing::error!("External service error: {}", msg);
+                HttpResponse::BadGateway().json(json!({
+                    "error": "external_service_error",
+                    "message": "External service unavailable",
+                    "details": msg
+                }))
+            }
+            RecommendationError::Database(msg) => {
+                tracing::error!("Database error: {}", msg);
+                HttpResponse::InternalServerError().json(json!({
+                    "error": "database_error",
+                    "message": "A database error occurred"
+                }))
+            }
+            RecommendationError::RateLimited => {
+                HttpResponse::TooManyRequests().json(json!({
+                    "error": "rate_limited",
+                    "message": "Too many requests, please try again later"
+                }))
+            }
+            RecommendationError::CacheError(msg) => {
+                tracing::error!("Cache error: {}", msg);
+                HttpResponse::InternalServerError().json(json!({
+                    "error": "cache_error",
+                    "message": "Cache service unavailable"
+                }))
+            }
+        }
+    }
+}
+
+#[derive(Error, Debug)]
+pub enum ReportError {
+    #[error("Internal server error: {0}")]
+    Internal(String),
+    
+    #[error("Bad request: {0}")]
+    BadRequest(String),
+    
+    #[error("Validation error: {0}")]
+    Validation(String),
+    
+    #[error("Not found: {0}")]
+    NotFound(String),
+    
+    #[error("Unauthorized: {0}")]
+    Unauthorized(String),
+    
+    #[error("Database error: {0}")]
+    Database(String),
+    
+    #[error("Generation error: {0}")]
+    GenerationError(String),
+    
+    #[error("Format error: {0}")]
+    FormatError(String),
+}
+
+impl ResponseError for ReportError {
+    fn error_response(&self) -> HttpResponse {
+        match self {
+            ReportError::Internal(msg) => {
+                tracing::error!("Internal error: {}", msg);
+                HttpResponse::InternalServerError().json(json!({
+                    "error": "internal_server_error",
+                    "message": "An internal error occurred",
+                    "details": msg
+                }))
+            }
+            ReportError::BadRequest(msg) => {
+                HttpResponse::BadRequest().json(json!({
+                    "error": "bad_request",
+                    "message": msg
+                }))
+            }
+            ReportError::Validation(msg) => {
+                HttpResponse::BadRequest().json(json!({
+                    "error": "validation_error",
+                    "message": msg
+                }))
+            }
+            ReportError::NotFound(msg) => {
+                HttpResponse::NotFound().json(json!({
+                    "error": "not_found",
+                    "message": msg
+                }))
+            }
+            ReportError::Unauthorized(msg) => {
+                HttpResponse::Unauthorized().json(json!({
+                    "error": "unauthorized",
+                    "message": msg
+                }))
+            }
+            ReportError::Database(msg) => {
+                tracing::error!("Database error: {}", msg);
+                HttpResponse::InternalServerError().json(json!({
+                    "error": "database_error",
+                    "message": "A database error occurred"
+                }))
+            }
+            ReportError::GenerationError(msg) => {
+                HttpResponse::InternalServerError().json(json!({
+                    "error": "generation_error",
+                    "message": msg
+                }))
+            }
+            ReportError::FormatError(msg) => {
+                HttpResponse::InternalServerError().json(json!({
+                    "error": "format_error",
+                    "message": msg
+                }))
+            }
+        }
+    }
+}
+```
+
+## 4. Enhanced Event System (`events.rs`)
+
+```rust
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+use chrono::{DateTime, Utc};
+use std::sync::Arc;
+use tracing::{info, error, warn};
+use async_trait::async_trait;
+
+use crate::redis_pub::RedisPublisher;
+use crate::rabbit_pub::RabbitMQPublisher;
+use crate::error::RecommendationError;
+
+// ============================================================================
+// Event Types
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DomainEvent {
+    pub event_id: Uuid,
+    pub event_type: EventType,
+    pub aggregate_id: Uuid,
+    pub aggregate_type: AggregateType,
+    pub payload: Value,
+    pub metadata: EventMetadata,
+    pub timestamp: DateTime<Utc>,
+    pub version: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub enum EventType {
+    SupplierCreated,
+    SupplierUpdated,
+    SupplierDeleted,
+    KycInitiated,
+    KycVerified,
+    KycRejected,
+    FinancialAccountLinked,
+    PayoutRulesUpdated,
+    PayoutCompleted,
+    InventorySynced,
+    InventoryUpdated,
+    RegionEnabled,
+    RentalPoliciesUpdated,
+    DisputeOpened,
+    DisputeResolved,
+    WebhookRegistered,
+    WebhookDelivered,
+    WebhookFailed,
+    RecommendationGenerated,
+    ReportCreated,
+    ReportGenerated,
+    ReportFailed,
+    Custom(String),
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub enum AggregateType {
+    Supplier,
+    Product,
+    Order,
+    Customer,
+    Report,
+    Recommendation,
+    Dispute,
+    Webhook,
+    Inventory,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct EventMetadata {
+    pub source: String,
+    pub correlation_id: Option<Uuid>,
+    pub causation_id: Option<Uuid>,
+    pub tenant_id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+impl DomainEvent {
+    pub fn new(
+        event_type: EventType,
+        aggregate_id: Uuid,
+        aggregate_type: AggregateType,
+        payload: Value,
+        tenant_id: Uuid,
+    ) -> Self {
+        Self {
+            event_id: Uuid::new_v4(),
+            event_type,
+            aggregate_id,
+            aggregate_type,
+            payload,
+            metadata: EventMetadata {
+                source: "supplier-management".to_string(),
+                correlation_id: None,
+                causation_id: None,
+                tenant_id,
+                user_id: None,
+                ip_address: None,
+                user_agent: None,
+            },
+            timestamp: Utc::now(),
+            version: 1,
+        }
+    }
+
+    pub fn with_correlation(mut self, correlation_id: Uuid) -> Self {
+        self.metadata.correlation_id = Some(correlation_id);
+        self
+    }
+
+    pub fn with_causation(mut self, causation_id: Uuid) -> Self {
+        self.metadata.causation_id = Some(causation_id);
+        self
+    }
+
+    pub fn with_user(mut self, user_id: Uuid) -> Self {
+        self.metadata.user_id = Some(user_id);
+        self
+    }
+}
+
+// ============================================================================
+// Event Handler Trait
+// ============================================================================
+
+#[async_trait]
+pub trait EventHandler: Send + Sync {
+    async fn handle(&self, event: &DomainEvent) -> Result<(), String>;
+    fn event_types(&self) -> Vec<EventType>;
+    fn name(&self) -> &'static str;
+}
+
+#[async_trait]
+impl<F, Fut> EventHandler for F
+where
+    F: Fn(&DomainEvent) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<(), String>> + Send,
+{
+    async fn handle(&self, event: &DomainEvent) -> Result<(), String> {
+        self(event).await
+    }
+
+    fn event_types(&self) -> Vec<EventType> {
+        vec![EventType::Custom("*".to_string())]
+    }
+
+    fn name(&self) -> &'static str {
+        "lambda_handler"
+    }
+}
+
+// ============================================================================
+// Event Bus
+// ============================================================================
+
+#[derive(Clone)]
+pub struct EventBus {
+    subscribers: Arc<tokio::sync::RwLock<Vec<(String, Arc<dyn EventHandler>)>>>,
+    redis_publisher: Option<Arc<RedisPublisher>>,
+    rabbit_publisher: Option<Arc<RabbitMQPublisher>>,
+    outbox_publisher: Option<OutboxPublisher>,
+}
+
+impl EventBus {
+    pub fn new() -> Self {
+        Self {
+            subscribers: Arc::new(tokio::sync::RwLock::new(Vec::new())),
+            redis_publisher: None,
+            rabbit_publisher: None,
+            outbox_publisher: None,
+        }
+    }
+
+    pub fn with_redis(mut self, publisher: Arc<RedisPublisher>) -> Self {
+        self.redis_publisher = Some(publisher);
+        self
+    }
+
+    pub fn with_rabbit(mut self, publisher: Arc<RabbitMQPublisher>) -> Self {
+        self.rabbit_publisher = Some(publisher);
+        self
+    }
+
+    pub fn with_outbox(mut self, publisher: OutboxPublisher) -> Self {
+        self.outbox_publisher = Some(publisher);
+        self
+    }
+
+    pub async fn subscribe(&self, event_type: EventType, handler: Arc<dyn EventHandler>) {
+        let mut subscribers = self.subscribers.write().await;
+        subscribers.push((event_type.to_string(), handler));
+        info!("Subscribed handler {} to event {:?}", handler.name(), event_type);
+    }
+
+    pub async fn publish(&self, event: &DomainEvent) -> Result<(), String> {
+        let event_type_str = format!("{:?}", event.event_type);
+        info!("Publishing event: {} for aggregate {}", event_type_str, event.aggregate_id);
+
+        // 1. Publish to outbox (if configured)
+        if let Some(outbox) = &self.outbox_publisher {
+            if let Err(e) = outbox.publish(event).await {
+                error!("Failed to publish to outbox: {}", e);
+                return Err(format!("Outbox error: {}", e));
+            }
+        }
+
+        // 2. Publish to message brokers
+        let event_json = serde_json::to_string(event)
+            .map_err(|e| format!("Failed to serialize event: {}", e))?;
+
+        let payload = serde_json::from_str(&event_json)
+            .map_err(|e| format!("Failed to parse event: {}", e))?;
+
+        // Redis
+        if let Some(redis) = &self.redis_publisher {
+            if let Err(e) = redis.publish(&event_type_str, &payload).await {
+                error!("Failed to publish to Redis: {}", e);
+                // Don't return error, continue with other publishers
+            }
+        }
+
+        // RabbitMQ
+        if let Some(rabbit) = &self.rabbit_publisher {
+            if let Err(e) = rabbit.publish(&event_type_str, &payload).await {
+                error!("Failed to publish to RabbitMQ: {}", e);
+                // Don't return error, continue with other publishers
+            }
+        }
+
+        // 3. Notify local subscribers
+        let subscribers = self.subscribers.read().await;
+        for (sub_type, handler) in subscribers.iter() {
+            if sub_type == &event_type_str || sub_type == "*" {
+                if let Err(e) = handler.handle(event).await {
+                    error!("Handler {} failed for {}: {}", handler.name(), event_type_str, e);
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    pub async fn publish_with_retry(
+        &self,
+        event: &DomainEvent,
+        max_retries: u32,
+        delay_ms: u64,
+    ) -> Result<(), String> {
+        let mut attempts = 0;
+        let mut last_error = None;
+
+        while attempts < max_retries {
+            match self.publish(event).await {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last_error = Some(e);
+                    attempts += 1;
+                    if attempts < max_retries {
+                        tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms * 2_u64.pow(attempts))).await;
+                    }
+                }
+            }
+        }
+
+        Err(last_error.unwrap_or_else(|| "Failed to publish event".to_string()))
+    }
+}
+
+// ============================================================================
+// Outbox Publisher
+// ============================================================================
+
+#[derive(Clone)]
+pub struct OutboxPublisher {
+    pool: sqlx::PgPool,
+}
+
+impl OutboxPublisher {
+    pub fn new(pool: sqlx::PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn publish(&self, event: &DomainEvent) -> Result<(), String> {
+        let event_json = serde_json::to_string(event)
+            .map_err(|e| format!("Failed to serialize event: {}", e))?;
+
+        let mut tx = self.pool.begin()
+            .await
+            .map_err(|e| format!("Failed to begin transaction: {}", e))?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO outbox_events (
+                event_id, event_type, aggregate_id, aggregate_type,
+                payload, metadata, timestamp, version, status, created_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Pending', NOW())
+            "#
+        )
+        .bind(event.event_id)
+        .bind(format!("{:?}", event.event_type))
+        .bind(event.aggregate_id)
+        .bind(format!("{:?}", event.aggregate_type))
+        .bind(event_json)
+        .bind(serde_json::to_value(&event.metadata).unwrap_or_default())
+        .bind(event.timestamp)
+        .bind(event.version)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to insert outbox event: {}", e))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| format!("Failed to commit outbox event: {}", e))?;
+
+        Ok(())
+    }
+}
+
+// ============================================================================
+// Handler Implementations
+// ============================================================================
+
+pub struct SupplierEventHandler;
+
+#[async_trait]
+impl EventHandler for SupplierEventHandler {
+    async fn handle(&self, event: &DomainEvent) -> Result<(), String> {
+        info!("Handling supplier event: {:?}", event.event_type);
+        
+        match &event.event_type {
+            EventType::SupplierCreated => {
+                // Update search index
+                // Send welcome email
+                // Create default settings
+                Ok(())
+            }
+            EventType::KycVerified => {
+                // Update supplier status
+                // Enable features
+                // Send notification
+                Ok(())
+            }
+            EventType::SupplierDeleted => {
+                // Clean up resources
+                // Archive data
+                // Notify related services
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn event_types(&self) -> Vec<EventType> {
+        vec![
+            EventType::SupplierCreated,
+            EventType::SupplierUpdated,
+            EventType::SupplierDeleted,
+            EventType::KycVerified,
+            EventType::KycRejected,
+        ]
+    }
+
+    fn name(&self) -> &'static str {
+        "SupplierEventHandler"
+    }
+}
+
+pub struct ReportEventHandler;
+
+#[async_trait]
+impl EventHandler for ReportEventHandler {
+    async fn handle(&self, event: &DomainEvent) -> Result<(), String> {
+        info!("Handling report event: {:?}", event.event_type);
+        
+        match &event.event_type {
+            EventType::ReportGenerated => {
+                // Send report to recipients
+                // Update status
+                // Clean up temporary files
+                Ok(())
+            }
+            EventType::ReportFailed => {
+                // Notify failure
+                // Retry logic
+                // Log error
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn event_types(&self) -> Vec<EventType> {
+        vec![
+            EventType::ReportCreated,
+            EventType::ReportGenerated,
+            EventType::ReportFailed,
+        ]
+    }
+
+    fn name(&self) -> &'static str {
+        "ReportEventHandler"
+    }
+}
+
+pub struct AuditEventHandler;
+
+#[async_trait]
+impl EventHandler for AuditEventHandler {
+    async fn handle(&self, event: &DomainEvent) -> Result<(), String> {
+        // Log all events for audit trail
+        info!("AUDIT: {:?} - {:?} by {:?}", 
+            event.event_type, 
+            event.aggregate_id,
+            event.metadata.user_id
+        );
+        
+        // In production, insert into audit_log table
+        Ok(())
+    }
+
+    fn event_types(&self) -> Vec<EventType> {
+        vec![EventType::Custom("*".to_string())]
+    }
+
+    fn name(&self) -> &'static str {
+        "AuditEventHandler"
+    }
+}
+```
+
+## Summary of Improvements
+
+### Recommendations Service:
+1. **Multiple algorithm support**: Collaborative, Content-based, Hybrid, Popularity, Trending, Personalized
+2. **ML model integration**: External embedding services with caching
+3. **Ensemble recommendations**: Combine multiple algorithms with weights
+4. **Caching**: Redis/In-memory caching with TTL
+5. **Pagination**: Full pagination support with total counts
+6. **Context-aware**: Device, location, time-based recommendations
+7. **Reasoning**: Explain why items are recommended
+
+### Reporting Service:
+1. **Multiple report types**: Sales, Inventory, Supplier, Customer, Financial, Marketing
+2. **Scheduled reports**: Hourly, Daily, Weekly, Monthly
+3. **Multiple formats**: PDF, Excel, CSV, JSON, HTML
+4. **Background generation**: Async tasks with progress tracking
+5. **Rich filtering**: Date ranges, metrics, dimensions, aggregations
+6. **Caching**: Report data caching
+7. **Metadata**: Generation time, row count, query information
+
+### Error Handling:
+1. **Type-safe errors**: Comprehensive error types
+2. **Tracing/logging**: Structured logging with context
+3. **User-friendly responses**: Clear error messages
+4. **HTTP status mapping**: Proper status codes
+
+### Event System:
+1. **Domain events**: Rich event types with metadata
+2. **Multiple publishers**: Redis, RabbitMQ, Outbox
+3. **Retry logic**: Exponential backoff
+4. **Handlers**: Type-safe event handlers
+5. **Audit trail**: Automatic audit logging
+6. **Correlation/Causation**: Distributed tracing support
+
+All components are production-ready with proper error handling, logging, caching, and observability.
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-09-02T17:21:26+01:00.
+</ADDITIONAL_METADATA>

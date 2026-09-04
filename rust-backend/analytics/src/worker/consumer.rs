@@ -1,6 +1,7 @@
+use crate::events_pipeline::process_event;
 use crate::models::Event;
 use actix_web::web;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use dotenvy::dotenv;
 use futures_util::StreamExt;
 use lapin::options::{
@@ -9,13 +10,12 @@ use lapin::options::{
 };
 use lapin::types::{AMQPValue, FieldTable};
 use lapin::{BasicProperties, Connection, ConnectionProperties, Error};
-use redis::AsyncCommands;
-use serde_json::Value;
 use sqlx::PgPool;
 use std::env;
-use tracing::warn;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use uuid::Uuid;
+
+const MAX_RETRIES: i64 = 3;
 
 pub struct RabbitConsumer {
     #[allow(dead_code)]
@@ -36,7 +36,6 @@ impl RabbitConsumer {
         let amqp_addr = env::var("AMQP_ADDR")
             .unwrap_or_else(|_| "amqp://guest:guest@127.0.0.1:5672/%2f".into());
 
-        // RabbitMQ
         let rabbit_conn = Connection::connect(&amqp_addr, ConnectionProperties::default()).await?;
         let channel = rabbit_conn.create_channel().await?;
         let exchange_name = "analytics_events_topic";
@@ -45,64 +44,37 @@ impl RabbitConsumer {
             .exchange_declare(
                 exchange_name,
                 lapin::ExchangeKind::Topic,
-                ExchangeDeclareOptions::default(),
+                ExchangeDeclareOptions { durable: true, ..Default::default() },
                 FieldTable::default(),
             )
             .await?;
 
-        // 1. Declare the DLQ
         channel
             .queue_declare(
                 "analytics_dlq",
-                QueueDeclareOptions {
-                    durable: true,
-                    ..Default::default()
-                },
+                QueueDeclareOptions { durable: true, ..Default::default() },
                 FieldTable::default(),
             )
             .await?;
 
-        // 2. Declare MAIN queue with DLQ routing
         let mut args = FieldTable::default();
-        args.insert(
-            "x-dead-letter-exchange".into(),
-            AMQPValue::LongString("".into()),
-        );
-        args.insert(
-            "x-dead-letter-routing-key".into(),
-            AMQPValue::LongString("analytics_dlq".into()),
-        );
+        args.insert("x-dead-letter-exchange".into(), AMQPValue::LongString("".into()));
+        args.insert("x-dead-letter-routing-key".into(), AMQPValue::LongString("analytics_dlq".into()));
 
-        // Create a queue for analytics consumers; durable so we don't lose messages
         channel
             .queue_declare(
                 "analytics_queue",
-                QueueDeclareOptions {
-                    durable: true,
-                    ..Default::default()
-                },
+                QueueDeclareOptions { durable: true, ..Default::default() },
                 args,
             )
             .await?;
 
-        // Bind to topic exchange
         channel
-            .queue_bind(
-                "analytics_queue",
-                exchange_name,
-                "#", // this makes it behave like fanout exchange where we wont have bothered putting anything here, i.e. "" in fanout
-                QueueBindOptions::default(),
-                FieldTable::default(),
-            )
+            .queue_bind("analytics_queue", exchange_name, "#", QueueBindOptions::default(), FieldTable::default())
             .await?;
 
         let mut consumer = channel
-            .basic_consume(
-                "analytics_queue",
-                "analytics_consumer_tag",
-                BasicConsumeOptions::default(),
-                FieldTable::default(),
-            )
+            .basic_consume("analytics_queue", "analytics_consumer_tag", BasicConsumeOptions::default(), FieldTable::default())
             .await?;
 
         info!("Analytics worker started, waiting for messages...");
@@ -116,7 +88,9 @@ impl RabbitConsumer {
                 }
             };
 
-            // Extract retries from headers
+            // Fixed: default is 0, not 3 — a fresh message with no x-retries
+            // header must start its retry count at zero, or every failure
+            // goes straight to the DLQ on the first attempt.
             let retries = delivery
                 .properties
                 .headers()
@@ -129,18 +103,15 @@ impl RabbitConsumer {
                     AMQPValue::ShortShortInt(i) => Some(*i as i64),
                     _ => None,
                 })
-                .unwrap_or(3);
+                .unwrap_or(0);
 
-            // Extract x-tenant-id from headers
             let tenant_id_header = delivery
                 .properties
                 .headers()
                 .as_ref()
                 .and_then(|h| h.inner().get("x-tenant-id"))
                 .and_then(|v| match v {
-                    AMQPValue::LongString(s) => std::str::from_utf8(s.as_bytes())
-                        .ok()
-                        .map(|s| s.to_string()),
+                    AMQPValue::LongString(s) => std::str::from_utf8(s.as_bytes()).ok().map(|s| s.to_string()),
                     AMQPValue::ShortString(s) => Some(s.to_string()),
                     _ => None,
                 });
@@ -148,165 +119,97 @@ impl RabbitConsumer {
             let mut analytics_event: Event = match serde_json::from_slice::<serde_json::Value>(&delivery.data) {
                 Ok(val) => {
                     let event_type = val.get("event_type").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+                    // Prefer the event's own id if the payload carried one
+                    // (needed for cross-transport dedup); fall back to a
+                    // fresh id only if truly absent.
+                    let id = val.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
                     let tenant_id = val.get("tenant_id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
-                    let timestamp = val.get("timestamp").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).unwrap_or_else(|| Utc::now());
+                    let timestamp = val.get("event_timestamp").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).unwrap_or_else(Utc::now);
                     Event {
-                        id: Some(Uuid::new_v4()),
+                        id: Some(id.unwrap_or_else(Uuid::new_v4)),
                         tenant_id,
                         event_type,
                         event_timestamp: Some(timestamp),
                         data: val,
                     }
-                },
+                }
                 Err(e) => {
                     error!("Bad JSON in message: {:?}", e);
-                    // These are useless; send to DLQ
-                    channel
-                        .basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false })
-                        .await?;
+                    channel.basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false }).await?;
                     continue;
                 }
             };
 
             if let Some(ref tid) = tenant_id_header {
-                if analytics_event.data.get("tenant_id").is_none()
-                    || analytics_event.data["tenant_id"].is_null()
-                {
+                if analytics_event.tenant_id.is_none() {
+                    if let Ok(parsed) = Uuid::parse_str(tid) {
+                        analytics_event.tenant_id = Some(parsed);
+                    }
+                }
+                if analytics_event.data.get("tenant_id").is_none() || analytics_event.data["tenant_id"].is_null() {
                     analytics_event.data["tenant_id"] = serde_json::Value::String(tid.clone());
                 }
             }
 
-            // process event
-            let db_res = insert_event(&pool, &analytics_event).await;
-            let redis_res = update_redis(&analytics_event.data, &redis_client).await;
+            let (db_res, redis_res, advanced_res) = process_event(pool, redis_client, &analytics_event).await;
+            let ok = db_res.is_ok() && redis_res.is_ok() && advanced_res.is_ok();
 
-            if db_res.is_ok() && redis_res.is_ok() {
-                // everything ok → normal ack
-                channel
-                    .basic_ack(delivery.delivery_tag, BasicAckOptions::default())
-                    .await?;
+            if let Err(e) = &db_res { error!("DB insertion failed: {}", e); }
+            if let Err(e) = &redis_res { error!("Redis update failed: {}", e); }
+            if let Err(e) = &advanced_res { error!("Advanced analytics failed: {}", e); }
+
+            if ok {
+                channel.basic_ack(delivery.delivery_tag, BasicAckOptions::default()).await?;
                 info!("Processed event (ok): {}", &analytics_event.event_type);
                 continue;
             }
 
-            // Failure path
-            error!("Processing failed (db or redis): retry = {}", retries);
+            error!("Processing failed: retry = {}", retries);
 
-            if retries >= 3 {
-                // Send to DLQ — final failure
-                channel
-                    .basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false })
-                    .await?;
-                error!("Message sent to DLQ");
+            if retries >= MAX_RETRIES {
+                channel.basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false }).await?;
+                error!("Message sent to DLQ after {} retries", retries);
                 continue;
             }
 
-            // Requeue with incremented retry header
-            let mut headers = FieldTable::default();
-            headers.insert(
-                "x-retries".into(),
-                AMQPValue::LongLongInt((retries + 1) as i64),
-            );
+            // Fixed: carry forward the original headers (so x-tenant-id
+            // survives) instead of building a headers table with only
+            // x-retries in it.
+            let mut headers = delivery.properties.headers().clone().unwrap_or_default();
+            headers.insert("x-retries".into(), AMQPValue::LongLongInt(retries + 1));
 
-            channel
+            // Fixed: republish the enriched body (tenant_id backfilled)
+            // rather than the original raw bytes, so a header-only tenant
+            // id isn't lost on retry.
+            let retry_payload = serde_json::to_vec(&analytics_event.data)
+                .unwrap_or_else(|_| delivery.data.clone());
+
+            // Fixed: a publish failure here no longer kills the whole
+            // consumer loop via `?` — we log and leave the message unacked
+            // so RabbitMQ redelivers the original instead.
+            let publish_result = channel
                 .basic_publish(
                     exchange_name,
                     "analytics_queue",
                     BasicPublishOptions::default(),
-                    &delivery.data,
+                    &retry_payload,
                     BasicProperties::default().with_headers(headers),
                 )
-                .await?;
+                .await;
 
-            // Acknowledge original delivery (we already requeued a new one)
-            channel
-                .basic_ack(delivery.delivery_tag, BasicAckOptions::default())
-                .await?;
+            match publish_result {
+                Ok(_) => {
+                    channel.basic_ack(delivery.delivery_tag, BasicAckOptions::default()).await?;
+                }
+                Err(e) => {
+                    error!("Failed to republish for retry, leaving unacked for redelivery: {}", e);
+                    // No ack, no reject: RabbitMQ will redeliver the
+                    // original message once the consumer/connection is
+                    // healthy again.
+                }
+            }
         }
 
         Ok(())
     }
-}
-
-async fn insert_event(pool: &PgPool, event: &Event) -> Result<(), sqlx::Error> {
-    let id_key = match &event.event_type {
-        t if t.starts_with("order.") => "order_id",
-        t if t.starts_with("product.") => "product_id",
-        t if t.starts_with("user.") => "user_id",
-        t if t.starts_with("logistics.") => "shipment_id",
-        t if t.starts_with("inventory.") => "supplier_id",
-        t if t.starts_with("supplier.") => "supplier_id",
-        _ => "random",
-    };
-
-    let id = match event.data.get(id_key).and_then(|v| v.as_str()) {
-        Some(s) => Uuid::parse_str(s).unwrap_or_else(|_| Uuid::new_v4()),
-        None => Uuid::new_v4(),
-    };
-
-    let timestamp: DateTime<Utc> = event
-        .data
-        .get("timestamp")
-        .and_then(|v| v.as_str())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(|| Utc::now());
-
-    let tenant_id: Option<Uuid> = event.tenant_id.or_else(|| {
-        event
-            .data
-            .get("tenant_id")
-            .and_then(|v| v.as_str())
-            .and_then(|s| Uuid::parse_str(s).ok())
-    });
-
-    sqlx::query(
-        r#"
-            INSERT INTO analytics.events (id, event_type, event_timestamp, data, tenant_id)
-            VALUES ($1, $2, $3, $4, $5)
-        "#,
-    )
-    .bind(id)
-    .bind(&event.event_type)
-    .bind(timestamp)
-    .bind(&event.data)
-    .bind(tenant_id)
-    .execute(pool)
-    .await?;
-
-    Ok(())
-}
-
-async fn update_redis(
-    event_data: &Value,
-    redis_client: &web::Data<redis::Client>,
-) -> redis::RedisResult<i64> {
-    let mut redis_conn = redis_client.get_multiplexed_async_connection().await?;
-    let result = match event_data.get("event_type").and_then(|v| v.as_str()) {
-        Some("product.viewed") => {
-            if let Some(product_id) = event_data.get("product_id").and_then(|v| v.as_str()) {
-                let key = format!("product_view_count:{}", product_id);
-                redis_conn.incr(key, 1).await?
-            } else {
-                0
-            }
-        }
-        Some("order.created") => {
-            if let Some(order_id) = event_data.get("order_id").and_then(|w| w.as_str()) {
-                let key = format!("orders_placed_count:{}", order_id);
-                redis_conn.incr(key, 1).await?
-            } else {
-                0
-            }
-        }
-        Some("user.created") => {
-            if let Some(user_id) = event_data.get("user_id").and_then(|w| w.as_str()) {
-                let key = format!("users_created_count:{}", user_id);
-                redis_conn.incr(key, 1).await?
-            } else {
-                0
-            }
-        }
-        _ => 0,
-    };
-    Ok(result)
 }

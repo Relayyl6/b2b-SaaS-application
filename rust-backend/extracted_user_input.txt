@@ -1,0 +1,2891 @@
+<USER_REQUEST>
+"Same bug, four times: a `;` ends the statement one line early, then a second `.map_err(...)?;` is left dangling with nothing before it to call it on. Rust sees a bare `.` starting a new statement, which isn't valid — hence "expected expression, found `.`".
+
+**Fix pattern: delete the first `;` so the chain continues into the second `.map_err`, and keep only one of the two error conversions.**
+
+**1.**
+```rust
+storage
+    .schedule(job, scheduled_at.timestamp())
+    .await
+    .map_err(|e| {
+        tracing::error!("Failed to schedule cart recovery job: {}", e);
+        AppError::Internal
+    })?;
+```
+(Dropped the first `.map_err(|e| std::io::Error::new(...))` entirely — you don't need to convert to `std::io::Error` and then to `AppError`; just go straight to `AppError` once.)
+
+**2.**
+```rust
+let mut tx = db
+    .begin()
+    .await
+    .map_err(|e| Error::Failed(std::sync::Arc::new(Box::new(e))))?;
+```
+(This one only had one real `map_err` — just remove the stray leading `;`/duplicate if there's one before it in your file; the block you pasted here is already correct on its own.)
+
+**3.**
+```rust
+builder.build()
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::Database)?;
+```
+(Dropped the `std::io::Error` conversion, kept only `AppError::Database`.)
+
+**4.** Same shape as #3 — wherever you see `.execute(...).await.map_err(X)?;` immediately followed by `.map_err(Y)?;` on the next line, delete the first `map_err` (usually the `std::io::Error` one) and keep only the one that actually matches your function's return type.
+
+**Why this keeps happening:** it looks like earlier edits (possibly from an AI assistant) appended a second `.map_err(...)` onto these calls without removing the first, leaving two error-conversion steps chained onto one `?`-terminated statement. Worth a project-wide check for the same pattern:
+
+```bash
+grep -rn "map_err.*std::io::Error" analytics/src/handlers/mod.rs
+```
+
+Anywhere that shows up next to a *second* `.map_err(` on the following line is the same bug. If you paste the full file (or the sections around lines 2398, 2447, and 4123), I can check for any other instances instead of you hunting for them one at a time.", "Given `Monitor`, `WorkerBuilder`, and `PostgresStorage` from the `main.rs` you showed earlier, this is almost certainly the **apalis** job-queue crate, not framework types you define yourself. Worth confirming the exact API before I hand you struct definitions that don't match your actual dependency version — let me check.`JobContext` and `JobError` aren't your structs to define — they come from `apalis`, the job-queue crate (confirmed by `Monitor`, `WorkerBuilder`, `PostgresStorage` in your `main.rs`). But I found something more important while checking: **your worker function's signature doesn't match the way `main.rs` registers it**, and that mismatch is version-specific, not a small thing.
+
+## The version mismatch
+
+Your earlier `main.rs` registered the worker like this:
+```rust
+WorkerBuilder::new(format!("cart-recovery-worker-{c}"))
+    .data(db_pool.clone())
+    .backend(storage.clone())
+    .build_fn(process_cart_recovery_worker)
+```
+
+That builder shape (`WorkerBuilder::new(name)`, `.data(...)`, `.backend(...)`, `.build_fn(...)`) matches **modern apalis (0.7+)**, where handlers take injected data as a plain function argument via the `Data<T>` extractor and return `apalis::prelude::Error`:
+
+```rust
+async fn handler(job: T, data: Data<PgPool>) -> Result<(), Error>
+```
+
+But your `process_cart_recovery_worker` function is written in the **old (0.2/0.3) style** — `ctx: JobContext`, `ctx.data_opt::<PgPool>()`, and a return type of `JobError`, none of which exist in the modern API. Those two shapes are from different eras of the crate and won't compile together. Run `grep apalis Cargo.toml` — whatever version comes back tells you which signature is actually correct, and the other one needs to go.
+
+Given the `main.rs` builder syntax you already have, here's the version 0.7+-style rewrite, which is very likely the one you actually need:
+
+```rust
+use apalis::prelude::{Data, Error};
+use sqlx::PgPool;
+use uuid::Uuid;
+use serde::{Deserialize, Serialize};
+
+// This one IS yours to define — apalis needs it to be Serialize/Deserialize
+// so it can be persisted to and read back from PostgresStorage.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CartRecoveryJob {
+    pub recovery_id: Uuid,
+    pub name: String,
+    pub email: String,
+    pub discount: f64,
+}
+
+async fn process_cart_recovery_worker(
+    job: CartRecoveryJob,
+    db: Data<PgPool>,
+) -> Result<(), Error> {
+    let mut tx = db
+        .begin()
+        .await
+        .map_err(|e| Error::Failed(std::sync::Arc::new(Box::new(e))))?;
+
+    sqlx::query("UPDATE crm_cart_recoveries SET status = 'processing', updated_at = NOW() WHERE id = $1")
+        .bind(job.recovery_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| Error::Failed(std::sync::Arc::new(Box::new(e))))?;
+    // Fixed: the original had TWO `.map_err(...)?;` in a row after
+    // `.execute(...).await`, with a `;` terminating the statement before
+    // the second one — that's a dangling method call on nothing, a
+    // straightforward compile error, not a style issue.
+
+    let subject = format!(
+        "{}, you left something behind! \u{1F6D2} - Save {}% on your cart",
+        job.name, job.discount
+    );
+    let discount_text = if job.discount > 0.0 {
+        format!("Use code SAVE{} at checkout for {}% off!", job.discount.round(), job.discount)
+    } else {
+        "Complete your purchase now!".to_string()
+    };
+
+    tracing::info!("Cart recovery email SENT to {}: {} - {}", job.email, subject, discount_text);
+
+    let follow_up_at = chrono::Utc::now() + chrono::Duration::hours(24);
+
+    sqlx::query(
+        r#"
+        UPDATE crm_cart_recoveries 
+        SET status = 'sent', 
+            email_sent_at = NOW(),
+            follow_up_scheduled_at = $1,
+            updated_at = NOW()
+        WHERE id = $2
+        "#,
+    )
+    .bind(follow_up_at)
+    .bind(job.recovery_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| Error::Failed(std::sync::Arc::new(Box::new(e))))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| Error::Failed(std::sync::Arc::new(Box::new(e))))?;
+
+    tracing::info!("Cart recovery lifecycle updated for recovery {}", job.recovery_id);
+    Ok(())
+}
+```
+
+`Error::Failed(Arc<Box<dyn std::error::Error + Send + Sync>>)` is my best read of the 0.7 `apalis::prelude::Error` shape from what the search turned up, but I did **not** get to verify its exact variant names or constructor signature — that's the one piece I don't want to hand you with false confidence. Before you commit to this, run:
+
+```bash
+cargo doc --open -p apalis
+```
+
+and check the actual `Error` enum definition, or just search `docs.rs/apalis/<your-exact-version>/apalis/prelude/enum.Error.html`. If the variant name or arity is different, only that one line (the `map_err` closures) needs adjusting — nothing else in the function depends on it.
+
+If your `Cargo.toml` instead pins `apalis = "0.2"` or `"0.3"`, tell me and I'll give you the `JobContext`/`JobError` version instead — but that would also mean the `main.rs` `WorkerBuilder`/`Monitor` calls you showed me earlier are using syntax that doesn't exist in that older version, so something in the codebase is already inconsistent and worth reconciling regardless of which direction you go.
+
+## The CRM structs — these are genuinely yours to define
+
+These aren't framework types; I'm inferring their shape from how `crm_predict_churn` constructs and uses them.
+
+```rust
+use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
+
+#[derive(Debug, Deserialize)]
+pub struct CrmPredictChurnRequest {
+    pub customer_id: Option<String>,
+    pub time_window_days: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CrmChurnFactor {
+    pub factor: String,
+    pub impact: f64,
+    pub description: String,
+    pub action_items: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CrmPredictChurnResponse {
+    pub customer_id: String,
+    pub churn_probability: f64,
+    pub risk_level: String,
+    pub risk_factors: Vec<CrmChurnFactor>,
+    pub confidence: f64,
+    pub recommendations: Vec<String>,
+    pub generated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CrmAggregateChurnResponse {
+    pub total_customers: i64,
+    pub active_customers: i64,
+    pub inactive_customers: i64,
+    pub overall_churn_risk: f64,
+    pub avg_days_since_order: f64,
+    pub risk_level: String,
+    pub generated_at: DateTime<Utc>,
+}
+```
+
+One thing worth a second look while you're in this function, unrelated to structs: `confidence: 0.85` is a hardcoded constant in `CrmPredictChurnResponse` regardless of how much order history actually backs the prediction — a customer with `order_count == 0` gets the same stated confidence as one with two years of history. Every other AI-flavored endpoint you've shown me (dynamic pricing, semantic search) computes confidence from actual data volume (`demand_30d > 100` etc.); this one doesn't, which will look inconsistent to anyone comparing the two APIs side by side. Not something I'd fix without your input on what should drive it — just flagging it since it stood out against the pattern elsewhere in this codebase.", "Let's fix these in order of what breaks what. I'll give you complete, working files rather than fragments, since several of these interact (the retry fix and the idempotency fix both touch `insert_event`, for instance).
+
+## Step 1: Resolve the structural question first
+
+I picked a default rather than block on it: **keep both consumers, make every insert idempotent on the event's own id, and run the same pipeline (DB insert → Redis counters → advanced analytics) from both transports.** This means neither transport can be "the one that does less," and duplicate delivery — whether from retries or from both transports carrying the same logical event — becomes harmless instead of silently wrong. If that's not actually what you want (e.g. you intend to retire one consumer), tell me and I'll adjust, but this is the safe default.
+
+## Step 2: Migration — add a real idempotency key
+
+```sql
+-- migrations/20260904_add_event_idempotency_key.sql
+
+ALTER TABLE analytics.events
+    ADD COLUMN source_event_id UUID;
+
+-- Backfill existing rows with a random id so the unique index can be created
+-- without failing on NULLs colliding — this only matters for historical rows.
+UPDATE analytics.events SET source_event_id = gen_random_uuid() WHERE source_event_id IS NULL;
+
+ALTER TABLE analytics.events
+    ALTER COLUMN source_event_id SET NOT NULL;
+
+CREATE UNIQUE INDEX idx_analytics_events_source_event_id
+    ON analytics.events (source_event_id);
+```
+
+This is separate from the existing `id` column (which your current code derives from the entity id — `order_id`, `product_id`, etc. — not a unique event identifier). Don't repurpose `id`; add `source_event_id` alongside it. This assumes `Event.id` (the `Option<Uuid>` field already on your `Event` struct) is set once at the point an event is *created* and is preserved unchanged as it's serialized, published, and consumed — check that producers like the forecaster set it once and that nothing regenerates it downstream before this will actually dedupe correctly.
+
+## Step 3: One shared pipeline, used by both consumers
+
+This is the piece that fixes the Rabbit/Redis divergence (issue 5) and the broken counters (issue 4) in one place instead of two copies drifting apart.
+
+```rust
+// events_pipeline.rs — shared by both consumers so they can never diverge again
+use crate::models::Event;
+use actix_web::web;
+use redis::AsyncCommands;
+use serde_json::Value;
+use sqlx::PgPool;
+use tracing::error;
+use uuid::Uuid;
+
+/// Inserts the event if we haven't seen this source_event_id before.
+/// Returns true if this was a NEW insert (i.e. downstream side effects like
+/// Redis counters and advanced analytics should run), false if it was a
+/// duplicate delivery and those side effects must be skipped to avoid
+/// double-counting.
+pub async fn insert_event(pool: &PgPool, event: &Event) -> Result<bool, sqlx::Error> {
+    let source_event_id = event.id.unwrap_or_else(|| {
+        error!("event {} arrived with no id — generating one, dedup will not work for this message", event.event_type);
+        Uuid::new_v4()
+    });
+
+    let id_key = match event.event_type.as_str() {
+        t if t.starts_with("order.") => "order_id",
+        t if t.starts_with("product.") => "product_id",
+        t if t.starts_with("user.") => "user_id",
+        t if t.starts_with("logistics.") => "shipment_id",
+        t if t.starts_with("inventory.") => "supplier_id",
+        t if t.starts_with("payment.") => "payment_id",
+        t if t.starts_with("supplier.") => "supplier_id",
+        t if t.starts_with("notification.") => "notification_id",
+        _ => "tenant_id",
+    };
+
+    let id = event
+        .data
+        .get(id_key)
+        .and_then(|v| v.as_str())
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .unwrap_or_else(Uuid::new_v4);
+
+    let timestamp = event.event_timestamp.unwrap_or_else(chrono::Utc::now);
+
+    let tenant_id: Option<Uuid> = event.tenant_id.or_else(|| {
+        event
+            .data
+            .get("tenant_id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok())
+    });
+
+    let result = sqlx::query(
+        r#"
+        INSERT INTO analytics.events (id, event_type, event_timestamp, data, tenant_id, source_event_id)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (source_event_id) DO NOTHING
+        "#,
+    )
+    .bind(id)
+    .bind(&event.event_type)
+    .bind(timestamp)
+    .bind(&event.data)
+    .bind(tenant_id)
+    .bind(source_event_id)
+    .execute(pool)
+    .await?;
+
+    // rows_affected() == 0 means ON CONFLICT DO NOTHING fired — a duplicate.
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn update_redis(
+    event_data: &Value,
+    redis_client: &web::Data<redis::Client>,
+) -> redis::RedisResult<i64> {
+    let mut redis_conn = redis_client.get_multiplexed_async_connection().await?;
+    let result = match event_data.get("event_type").and_then(|v| v.as_str()) {
+        Some("product.viewed") => {
+            if let Some(product_id) = event_data.get("product_id").and_then(|v| v.as_str()) {
+                let key = format!("product_view_count:{}", product_id);
+                redis_conn.incr(key, 1).await?
+            } else {
+                0
+            }
+        }
+        // Fixed: these were keyed per-entity-id, so they could only ever go
+        // from 0 to 1 once and never actually accumulated a count.
+        Some("order.created") => {
+            redis_conn.incr("orders_placed_count:total", 1).await?
+        }
+        Some("user.created") => {
+            redis_conn.incr("users_created_count:total", 1).await?
+        }
+        _ => 0,
+    };
+    Ok(result)
+}
+
+pub async fn process_advanced_analytics(pool: &PgPool, event: &Event) -> Result<(), sqlx::Error> {
+    let tenant_id = event.tenant_id.unwrap_or_else(Uuid::nil);
+
+    match event.event_type.as_str() {
+        "logistics.shipment_cancelled" => {
+            let shipment_id = event.data.get("shipment_id").and_then(|v| v.as_str()).unwrap_or("unknown");
+            let reason = event.data.get("reason").and_then(|v| v.as_str()).unwrap_or("unknown");
+            sqlx::query(
+                r#"
+                INSERT INTO analytics.shipment_sla_breaches (shipment_id, tenant_id, breach_reason, recorded_at)
+                VALUES ($1, $2, $3, NOW())
+                ON CONFLICT (shipment_id) DO NOTHING
+                "#,
+            )
+            .bind(shipment_id).bind(tenant_id).bind(reason)
+            .execute(pool).await?;
+        }
+        "inventory.lowstock" => {
+            let _ = sqlx::query("REFRESH MATERIALIZED VIEW CONCURRENTLY analytics.inventory_daily")
+                .execute(pool).await;
+        }
+        "inventory.viewed" | "product.viewed" => {
+            let _ = sqlx::query("REFRESH MATERIALIZED VIEW CONCURRENTLY analytics.product_views_daily")
+                .execute(pool).await;
+        }
+        "user.updated" | "user.deleted" | "user.created" => {
+            let user_id = event.data.get("user_id").and_then(|v| v.as_str()).unwrap_or("unknown");
+            sqlx::query(
+                r#"
+                INSERT INTO analytics.user_ml_features (user_id, tenant_id, last_active, interaction_count, churn_risk_score)
+                VALUES ($1, $2, NOW(), 1, CASE WHEN $3 = 'user.deleted' THEN 1.0 ELSE 0.1 END)
+                ON CONFLICT (user_id) DO UPDATE
+                SET last_active = NOW(),
+                    interaction_count = analytics.user_ml_features.interaction_count + 1,
+                    churn_risk_score = CASE WHEN $3 = 'user.deleted' THEN 1.0 ELSE analytics.user_ml_features.churn_risk_score END
+                "#,
+            )
+            .bind(user_id).bind(tenant_id).bind(&event.event_type)
+            .execute(pool).await?;
+        }
+        "payments.refund.requested" | "payment.refund_command" | "payment.refunded" => {
+            let payment_id = event.data.get("payment_id").or_else(|| event.data.get("id")).and_then(|v| v.as_str()).unwrap_or("unknown");
+            sqlx::query(
+                r#"
+                INSERT INTO analytics.refund_metrics (payment_id, tenant_id, requested_at, status)
+                VALUES ($1, $2, NOW(), 'requested')
+                ON CONFLICT (payment_id) DO NOTHING
+                "#,
+            )
+            .bind(payment_id).bind(tenant_id)
+            .execute(pool).await?;
+            let _ = sqlx::query("REFRESH MATERIALIZED VIEW CONCURRENTLY analytics.payments_daily")
+                .execute(pool).await;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Runs insert -> (redis counters + advanced analytics only if newly inserted).
+/// Both consumers should call this, and only this, so they can never drift.
+pub async fn process_event(
+    pool: &PgPool,
+    redis_client: &web::Data<redis::Client>,
+    event: &Event,
+) -> (Result<bool, sqlx::Error>, redis::RedisResult<i64>, Result<(), sqlx::Error>) {
+    let db_res = insert_event(pool, event).await;
+
+    let is_new = matches!(db_res, Ok(true));
+
+    let redis_res = if is_new {
+        update_redis(&event.data, redis_client).await
+    } else {
+        Ok(0)
+    };
+
+    let advanced_res = if is_new {
+        process_advanced_analytics(pool, event).await
+    } else {
+        Ok(())
+    };
+
+    (db_res, redis_res, advanced_res)
+}
+```
+
+## Step 4: `worker/redis_consumer.rs` — now just calls the shared pipeline
+
+```rust
+use crate::models::{AnalyticsEvent, Event};
+use crate::events_pipeline::process_event;
+use actix_web::web;
+use platform::streams;
+use serde_json::Value;
+use sqlx::PgPool;
+use std::env;
+use tracing::{error, info, warn};
+
+pub const EVENTS: &[&str] = &[ /* unchanged */ ];
+
+pub async fn run_redis_consumer(
+    pool: PgPool,
+    redis_client: web::Data<redis::Client>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL must be set in environment")?;
+    let consumer = env::var("CONSUMER_NAME").unwrap_or_else(|_| "analytics-worker-1".to_string());
+
+    info!("Starting analytics Redis stream consumer: {}", consumer);
+
+    streams::consume_json::<Value, _, _>(
+        &redis_url,
+        "analytics",
+        &consumer,
+        EVENTS,
+        move |envelope| {
+            let pool = pool.clone();
+            let redis_client = redis_client.clone();
+            async move {
+                let event_type = envelope.event_type.clone();
+                let mut analytics_event: AnalyticsEvent = match serde_json::from_value(envelope.payload) {
+                    Ok(ev) => ev,
+                    Err(e) => {
+                        warn!("Failed parsing AnalyticsEvent ({}): {}", event_type, e);
+                        return Ok(());
+                    }
+                };
+
+                let envelope_tenant_id = envelope.tenant_id;
+                let payload_tenant_id = analytics_event.tenant_id;
+
+                if let (Some(env_tid), Some(pay_tid)) = (envelope_tenant_id, payload_tenant_id) {
+                    if env_tid != pay_tid {
+                        warn!(%event_type, %env_tid, %pay_tid, "Mismatched envelope and payload tenant_id — overriding with envelope tenant_id");
+                    }
+                }
+
+                let tenant_id = envelope_tenant_id.or(payload_tenant_id);
+                if tenant_id.is_none() || tenant_id == Some(uuid::Uuid::nil()) {
+                    warn!(%event_type, stream = %envelope.stream, "Missing tenant_id — skipping event ingestion");
+                    return Ok(());
+                }
+                analytics_event.tenant_id = tenant_id;
+
+                let event = match Event::new(analytics_event) {
+                    Ok(ev) => ev,
+                    Err(err) => {
+                        warn!("Failed converting to Event: {}", err);
+                        return Ok(());
+                    }
+                };
+
+                let (db_res, redis_res, advanced_res) = process_event(&pool, &redis_client, &event).await;
+
+                if let Err(e) = db_res { error!("DB insertion failed: {}", e); }
+                if let Err(e) = redis_res { error!("Redis update failed: {}", e); }
+                if let Err(e) = advanced_res { error!("Advanced analytics ingestion failed: {}", e); }
+
+                Ok(())
+            }
+        },
+    )
+    .await?;
+
+    Ok(())
+}
+```
+
+## Step 5: `worker/consumer.rs` — retry default, header preservation, failure isolation, shared pipeline
+
+```rust
+use crate::events_pipeline::process_event;
+use crate::models::Event;
+use actix_web::web;
+use chrono::Utc;
+use dotenvy::dotenv;
+use futures_util::StreamExt;
+use lapin::options::{
+    BasicAckOptions, BasicConsumeOptions, BasicPublishOptions, BasicRejectOptions,
+    ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions,
+};
+use lapin::types::{AMQPValue, FieldTable};
+use lapin::{BasicProperties, Connection, ConnectionProperties, Error};
+use sqlx::PgPool;
+use std::env;
+use tracing::{error, info, warn};
+use uuid::Uuid;
+
+const MAX_RETRIES: i64 = 3;
+
+pub struct RabbitConsumer {
+    #[allow(dead_code)]
+    pub pool: PgPool,
+}
+
+impl RabbitConsumer {
+    pub fn new(pool: &PgPool) -> Self {
+        Self { pool: pool.clone() }
+    }
+
+    pub async fn run(
+        &self,
+        pool: &PgPool,
+        redis_client: &web::Data<redis::Client>,
+    ) -> Result<(), Error> {
+        dotenv().ok();
+        let amqp_addr = env::var("AMQP_ADDR")
+            .unwrap_or_else(|_| "amqp://guest:guest@127.0.0.1:5672/%2f".into());
+
+        let rabbit_conn = Connection::connect(&amqp_addr, ConnectionProperties::default()).await?;
+        let channel = rabbit_conn.create_channel().await?;
+        let exchange_name = "analytics_events_topic";
+
+        channel
+            .exchange_declare(
+                exchange_name,
+                lapin::ExchangeKind::Topic,
+                ExchangeDeclareOptions { durable: true, ..Default::default() },
+                FieldTable::default(),
+            )
+            .await?;
+
+        channel
+            .queue_declare(
+                "analytics_dlq",
+                QueueDeclareOptions { durable: true, ..Default::default() },
+                FieldTable::default(),
+            )
+            .await?;
+
+        let mut args = FieldTable::default();
+        args.insert("x-dead-letter-exchange".into(), AMQPValue::LongString("".into()));
+        args.insert("x-dead-letter-routing-key".into(), AMQPValue::LongString("analytics_dlq".into()));
+
+        channel
+            .queue_declare(
+                "analytics_queue",
+                QueueDeclareOptions { durable: true, ..Default::default() },
+                args,
+            )
+            .await?;
+
+        channel
+            .queue_bind("analytics_queue", exchange_name, "#", QueueBindOptions::default(), FieldTable::default())
+            .await?;
+
+        let mut consumer = channel
+            .basic_consume("analytics_queue", "analytics_consumer_tag", BasicConsumeOptions::default(), FieldTable::default())
+            .await?;
+
+        info!("Analytics worker started, waiting for messages...");
+
+        while let Some(delivery_result) = consumer.next().await {
+            let delivery = match delivery_result {
+                Ok(v) => v,
+                Err(e) => {
+                    error!("Consumer error: {:?}", e);
+                    continue;
+                }
+            };
+
+            // Fixed: default is 0, not 3 — a fresh message with no x-retries
+            // header must start its retry count at zero, or every failure
+            // goes straight to the DLQ on the first attempt.
+            let retries = delivery
+                .properties
+                .headers()
+                .as_ref()
+                .and_then(|h| h.inner().get("x-retries"))
+                .and_then(|v| match v {
+                    AMQPValue::LongLongInt(i) => Some(*i as i64),
+                    AMQPValue::LongInt(i) => Some(*i as i64),
+                    AMQPValue::ShortInt(i) => Some(*i as i64),
+                    AMQPValue::ShortShortInt(i) => Some(*i as i64),
+                    _ => None,
+                })
+                .unwrap_or(0);
+
+            let tenant_id_header = delivery
+                .properties
+                .headers()
+                .as_ref()
+                .and_then(|h| h.inner().get("x-tenant-id"))
+                .and_then(|v| match v {
+                    AMQPValue::LongString(s) => std::str::from_utf8(s.as_bytes()).ok().map(|s| s.to_string()),
+                    AMQPValue::ShortString(s) => Some(s.to_string()),
+                    _ => None,
+                });
+
+            let mut analytics_event: Event = match serde_json::from_slice::<serde_json::Value>(&delivery.data) {
+                Ok(val) => {
+                    let event_type = val.get("event_type").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+                    // Prefer the event's own id if the payload carried one
+                    // (needed for cross-transport dedup); fall back to a
+                    // fresh id only if truly absent.
+                    let id = val.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
+                    let tenant_id = val.get("tenant_id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
+                    let timestamp = val.get("event_timestamp").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).unwrap_or_else(Utc::now);
+                    Event {
+                        id: Some(id.unwrap_or_else(Uuid::new_v4)),
+                        tenant_id,
+                        event_type,
+                        event_timestamp: Some(timestamp),
+                        data: val,
+                    }
+                }
+                Err(e) => {
+                    error!("Bad JSON in message: {:?}", e);
+                    channel.basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false }).await?;
+                    continue;
+                }
+            };
+
+            if let Some(ref tid) = tenant_id_header {
+                if analytics_event.tenant_id.is_none() {
+                    if let Ok(parsed) = Uuid::parse_str(tid) {
+                        analytics_event.tenant_id = Some(parsed);
+                    }
+                }
+                if analytics_event.data.get("tenant_id").is_none() || analytics_event.data["tenant_id"].is_null() {
+                    analytics_event.data["tenant_id"] = serde_json::Value::String(tid.clone());
+                }
+            }
+
+            let (db_res, redis_res, advanced_res) = process_event(pool, redis_client, &analytics_event).await;
+            let ok = db_res.is_ok() && redis_res.is_ok() && advanced_res.is_ok();
+
+            if let Err(e) = &db_res { error!("DB insertion failed: {}", e); }
+            if let Err(e) = &redis_res { error!("Redis update failed: {}", e); }
+            if let Err(e) = &advanced_res { error!("Advanced analytics failed: {}", e); }
+
+            if ok {
+                channel.basic_ack(delivery.delivery_tag, BasicAckOptions::default()).await?;
+                info!("Processed event (ok): {}", &analytics_event.event_type);
+                continue;
+            }
+
+            error!("Processing failed: retry = {}", retries);
+
+            if retries >= MAX_RETRIES {
+                channel.basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false }).await?;
+                error!("Message sent to DLQ after {} retries", retries);
+                continue;
+            }
+
+            // Fixed: carry forward the original headers (so x-tenant-id
+            // survives) instead of building a headers table with only
+            // x-retries in it.
+            let mut headers = delivery.properties.headers().clone().unwrap_or_default();
+            headers.insert("x-retries".into(), AMQPValue::LongLongInt(retries + 1));
+
+            // Fixed: republish the enriched body (tenant_id backfilled)
+            // rather than the original raw bytes, so a header-only tenant
+            // id isn't lost on retry.
+            let retry_payload = serde_json::to_vec(&analytics_event.data)
+                .unwrap_or_else(|_| delivery.data.clone());
+
+            // Fixed: a publish failure here no longer kills the whole
+            // consumer loop via `?` — we log and leave the message unacked
+            // so RabbitMQ redelivers the original instead.
+            let publish_result = channel
+                .basic_publish(
+                    exchange_name,
+                    "analytics_queue",
+                    BasicPublishOptions::default(),
+                    &retry_payload,
+                    BasicProperties::default().with_headers(headers),
+                )
+                .await;
+
+            match publish_result {
+                Ok(_) => {
+                    channel.basic_ack(delivery.delivery_tag, BasicAckOptions::default()).await?;
+                }
+                Err(e) => {
+                    error!("Failed to republish for retry, leaving unacked for redelivery: {}", e);
+                    // No ack, no reject: RabbitMQ will redeliver the
+                    // original message once the consumer/connection is
+                    // healthy again.
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+```
+
+`insert_event`/`update_redis` are deleted from this file entirely — they now live only in `events_pipeline.rs`, so there's exactly one copy of that logic instead of two that can drift.
+
+## What to check before deploying this
+
+1. **Does `Event.id` actually survive serialization intact today?** Check `Event::new(analytics_event)` in `models.rs` (not shown to me) — confirm it sets `id` from `AnalyticsEvent.event_id` rather than generating a fresh one, or cross-transport dedup won't work.
+2. **Run the migration in a maintenance window if `analytics.events` is large** — `REFRESH MATERIALIZED VIEW CONCURRENTLY` calls elsewhere imply this table/related views may be sizeable, and adding a `NOT NULL` unique column touches every row.
+3. **Test the retry fix deliberately**: temporarily make `insert_event` fail (e.g. point at a nonexistent column), send one test event, and confirm it retries twice before hitting the DLQ, instead of going straight there.
+4. **Decide the Redis counter granularity** — I defaulted to a single global `orders_placed_count:total` / `users_created_count:total`; if you actually want per-tenant or per-day counts, say so and I'll adjust the key shape.", "Good — this closes the durability loop from before: `analytics_queue` and `analytics_dlq` are both declared `durable: true`, so the RabbitMQ side is actually configured correctly, not just look-right. But this consumer has one bug that defeats its own retry logic entirely, one that quietly destroys tenant attribution, and a structural issue with the second consumer that's worth naming even though it's not a line-level bug.
+
+## 1. The retry counter default is backwards — nothing ever actually retries
+
+```rust
+let retries = delivery
+    .properties
+    .headers()
+    ...
+    .unwrap_or(3);
+...
+if retries >= 3 {
+    // Send to DLQ — final failure
+```
+
+A fresh message published by `RabbitPublisher` has no `x-retries` header at all (it's never set on the publish side). So on the **very first delivery**, `.unwrap_or(3)` kicks in, `retries` is `3`, and `retries >= 3` is immediately true. Every message that fails processing even once goes straight to the DLQ — the retry path (`retries + 1`, republish, ack) is dead code that never executes in practice, because you can never observe `retries` at 0, 1, or 2 on a message that hasn't already been retried. The intended default should be `0`, not `3`:
+
+```rust
+.unwrap_or(0)
+```
+
+This is worth double-checking with a quick manual test (force `insert_event` to fail once, e.g. point at a bad column temporarily) — if my read is right, you'll see it go to the DLQ on attempt one instead of retrying twice first.
+
+## 2. Tenant ID is silently dropped on retry
+
+```rust
+if let Some(ref tid) = tenant_id_header {
+    if analytics_event.data.get("tenant_id").is_none() ... {
+        analytics_event.data["tenant_id"] = serde_json::Value::String(tid.clone());
+    }
+}
+...
+channel.basic_publish(
+    exchange_name,
+    "analytics_queue",
+    BasicPublishOptions::default(),
+    &delivery.data,               // <-- original raw bytes, NOT analytics_event.data
+    BasicProperties::default().with_headers(headers), // <-- only x-retries, no x-tenant-id
+)
+```
+
+Two separate losses compound here:
+
+- The tenant-id backfill mutates `analytics_event.data` (the in-memory parsed copy), but the retry republishes `delivery.data` — the **original raw bytes**, before that backfill happened. If the tenant id only lived in the AMQP header (not the JSON body), the retried message's body still lacks it.
+- The retry's new `BasicProperties` only carries `x-retries` — the `x-tenant-id` header itself isn't copied forward either.
+
+So a message that arrived with tenant info *only* in the header, if it fails processing once, gets requeued with no tenant id anywhere — body or header. By the second attempt it's untraceable to a tenant, and given `insert_event` treats a missing tenant as `None` (nullable column) rather than rejecting, this becomes a silent data-quality problem rather than a loud failure.
+
+Fix: preserve the header on retry, and if you want the enriched body to persist too, republish the mutated JSON instead of the raw bytes.
+
+```rust
+// Build retry headers by carrying forward relevant original headers,
+// not just x-retries.
+let mut headers = delivery
+    .properties
+    .headers()
+    .clone()
+    .unwrap_or_default();
+headers.insert(
+    "x-retries".into(),
+    AMQPValue::LongLongInt((retries + 1) as i64),
+);
+
+// Republish the enriched, backfilled body (with tenant_id merged in),
+// not the original raw bytes, so a header-only tenant id survives.
+let retry_payload = serde_json::to_vec(&analytics_event.data)
+    .unwrap_or_else(|_| delivery.data.clone());
+
+channel
+    .basic_publish(
+        exchange_name,
+        "analytics_queue",
+        BasicPublishOptions::default(),
+        &retry_payload,
+        BasicProperties::default().with_headers(headers),
+    )
+    .await?;
+```
+
+## 3. A publish failure on retry kills the whole consumer loop
+
+```rust
+channel
+    .basic_publish(...)
+    .await?;   // <-- ? here propagates out of run(), ending the while loop entirely
+```
+
+If the retry-republish itself fails (broker hiccup, channel drop), the `?` returns an `Err` out of `run()`, which — going by `main.rs` — just logs `"Rabbit Worker error"` and the spawned task ends. The entire analytics consumer stops processing *all* future messages because one retry-publish failed, rather than just that one message staying unacked (which RabbitMQ would just redeliver later). Handle it per-message instead:
+
+```rust
+if let Err(e) = channel
+    .basic_publish(
+        exchange_name,
+        "analytics_queue",
+        BasicPublishOptions::default(),
+        &retry_payload,
+        BasicProperties::default().with_headers(headers),
+    )
+    .await
+{
+    error!("Failed to republish for retry, leaving unacked for redelivery: {}", e);
+    continue; // don't ack — let RabbitMQ redeliver the original message
+}
+
+channel
+    .basic_ack(delivery.delivery_tag, BasicAckOptions::default())
+    .await
+    .unwrap_or_else(|e| error!("ack failed: {}", e));
+```
+
+## 4. The Redis counters aren't counting what they claim to
+
+Same bug exists in both `consumer.rs` and `redis_consumer.rs`:
+
+```rust
+Some("order.created") => {
+    let key = format!("orders_placed_count:{}", order_id);
+    redis_conn.incr(key, 1).await?
+}
+```
+
+`order_id` is unique per order — this key can only ever go from 0 to 1, once, for the lifetime of that order. It never accumulates anything; it's not a count of orders placed, it's a per-order boolean masquerading as a counter. Same for `users_created_count:{user_id}`. (`product_view_count:{product_id}` is fine, since a single product genuinely gets viewed repeatedly.) If the intent was a running total of orders/users, the key needs to drop the per-entity id:
+
+```rust
+Some("order.created") => {
+    let key = "orders_placed_count:total".to_string(); // or scoped by tenant/day if needed
+    redis_conn.incr(key, 1).await?
+}
+```
+
+Worth deciding whether you want a global counter, a per-tenant counter, or a per-day bucket (`orders_placed_count:{tenant_id}:{date}`) — that's a product decision, not something I should guess at silently, but the current per-entity-id form is guaranteed to be wrong regardless of which you want.
+
+## 5. The structural question I can't fix for you: two consumers, overlapping work, no idempotency
+
+This is the one to resolve before polishing anything else, because it affects correctness in a way line-level fixes can't touch:
+
+- `worker::consumer::RabbitConsumer` binds to the topic exchange with `"#"` — it receives **every** event published to `analytics_events_topic`, regardless of type.
+- `worker::redis_consumer::run_redis_consumer` separately consumes a fixed, named list of event types (`EVENTS`) off Redis Streams.
+- Both call functionally near-identical `insert_event(...)` into `analytics.events`, generating a **fresh `Uuid::new_v4()` primary key each time**, with no idempotency key tying it back to the originating event.
+- Only the Redis-Streams path calls `process_advanced_analytics` (SLA breach tracking, materialized view refreshes, ML feature updates). The RabbitMQ path has no equivalent.
+
+So the outcome for any given event depends entirely on **which transport happened to carry it**:
+- If it only goes through Rabbit: it lands in `analytics.events` but SLA breaches, churn scoring, and materialized-view refreshes never fire.
+- If it goes through **both** transports (plausible, since `EventBus.publish` (Redis Streams) and `RabbitPublisher.publish` (Rabbit) are two independent call sites — nothing stops the same logical event from being sent through both by different parts of the codebase): you get two separate rows in `analytics.events` for one real-world event, with no way to detect or de-duplicate them, since the row's `id` is regenerated at insert time rather than derived from the source event's own id.
+
+I can't safely guess which of these is intended — that depends on which producers call which publisher for which event types, which isn't visible in these four files. Before I fix code here, it's worth answering:
+
+- Is one of these two consumers meant to be the sole path going forward (i.e., is the other legacy/being phased out)?
+- If both are meant to stay, should they own **disjoint** event-type sets (Rabbit for X, Streams for Y), or the same set with dedup?
+
+Once that's settled, the actual fix is small: give `analytics.events` a unique constraint on the source event's own id (`event_id` from `AnalyticsEvent`, or a UUID already present on the AMQP envelope) instead of generating a new one per insert, and use `ON CONFLICT (event_id) DO NOTHING` the same way `shipment_sla_breaches` already does — that alone makes duplicate delivery harmless regardless of which architectural answer you land on.", "Right — that's the real disparity, and it's worth being precise about since "persists" isn't automatic for either transport; each one requires explicit configuration to actually survive a restart, and if that configuration is missing on one side, you get silent data loss with no error thrown anywhere.
+
+**RabbitMQ's durability has three separate requirements, not one.** My earlier fix only covered one of them:
+
+1. **Durable exchange** — `exchange_declare(..., durable: true, ...)`, which I added.
+2. **Durable queue** — the *queue* itself must be declared with `durable: true` too. That declaration happens on the consumer side (`worker::consumer::RabbitConsumer`), not the publisher — I haven't seen that code, so I can't confirm it's set. If the queue bound to `analytics_events_topic` was declared non-durable, RabbitMQ throws the entire queue away on broker restart regardless of how the messages were published.
+3. **Persistent delivery mode** — `with_delivery_mode(2)`, already present in the original code.
+
+All three have to be true simultaneously. If even one is missing — most commonly the queue declaration, since that's easy to overlook when the publisher looks correct — messages vanish on broker restart with no error on either end. Worth checking `RabbitConsumer::new`/`queue_declare` directly rather than assuming durability is end-to-end just because the publisher side looks right.
+
+**Redis Streams "persisting" depends on Redis's own persistence config, which is off by default.** A few independent ways it can quietly become non-durable:
+
+- Redis's default config has no AOF and only periodic RDB snapshotting. A crash between snapshots loses everything written since the last save — not "eventually persisted," just gone.
+- Even with AOF enabled, `appendfsync everysec` (the common default) can lose up to ~1 second of writes on a hard crash; only `appendfsync always` guarantees zero loss, at a real throughput cost.
+- If `maxmemory` + an eviction policy other than `noeviction` is set, Redis can evict stream entries under memory pressure — this isn't "the process dies," it's silent data loss while Redis stays up and healthy.
+- Separately from persistence: if `platform::streams::StreamPublisher` uses plain Redis pub/sub rather than the `XADD`/consumer-group Streams API, any subscriber that isn't actively connected at publish time never sees the message at all — no durability story whatsoever, by design. Worth confirming which API it actually uses if you're not certain.
+
+**The practical fix isn't "make Redis as durable as Rabbit"** — it's deciding, per event type, which durability guarantee it actually needs, and routing accordingly:
+
+- `inventory.depletion_warning` and anything else that triggers a real action (reordering stock, alerting a human) should only go through the path you've confirmed end-to-end durable — almost certainly RabbitMQ once the queue-durability check above is verified. Silently dropping a "you're about to run out of stock" event because Redis restarted is the failure mode this event type exists to prevent.
+- Anything purely observational or replaceable-on-next-tick (live dashboard counters, ephemeral UI updates) is a reasonable fit for the Redis path even without full durability, since losing one and getting the next update a moment later is harmless.
+
+If you want, share `worker/consumer.rs` (the `RabbitConsumer` queue declaration) and whatever config wraps `platform::streams::StreamPublisher` — I can check the queue durability flag directly and tell you whether Redis is actually configured with AOF/RDB, rather than reasoning about it in the abstract.", "Two separate implementation tasks here — threading the publisher through, and confirming/adding the `tenant_id` column. Let's do both.
+
+## 1. Check whether `tenant_id` actually exists on `analytics.inventory_daily`
+
+Don't guess — check the schema first.I don't have access to your actual database from here, so run this yourself against your dev DB first:
+
+```sql
+SELECT column_name, data_type
+FROM information_schema.columns
+WHERE table_schema = 'analytics' AND table_name = 'inventory_daily';
+```
+
+**If `tenant_id` is missing**, add a migration (adjust to however your migrations are structured — looks like `sqlx::migrate!("./migrations")` from `main.rs`, so this goes in a new file under `./migrations/`):
+
+```sql
+-- migrations/20260904_add_tenant_id_to_inventory_daily.sql
+
+ALTER TABLE analytics.inventory_daily
+    ADD COLUMN tenant_id UUID;
+
+-- Backfill from products, since inventory rows presumably link to a product
+-- that already has a tenant. Adjust the join to your actual FK — this
+-- assumes inventory_daily.product_id references products.id.
+UPDATE analytics.inventory_daily d
+SET tenant_id = p.tenant_id
+FROM products p
+WHERE d.product_id = p.id
+  AND d.tenant_id IS NULL;
+
+-- Only enforce NOT NULL once you've confirmed the backfill caught every row —
+-- run this SELECT first and expect 0 rows before adding the constraint:
+--   SELECT COUNT(*) FROM analytics.inventory_daily WHERE tenant_id IS NULL;
+ALTER TABLE analytics.inventory_daily
+    ALTER COLUMN tenant_id SET NOT NULL;
+
+CREATE INDEX idx_inventory_daily_tenant_product
+    ON analytics.inventory_daily (tenant_id, product_id, day);
+```
+
+Run the backfill count check manually before applying the `NOT NULL` line — if any rows come back null (orphaned product_ids, deleted products, etc.), decide whether to delete those rows, leave the column nullable, or hand-fix them, rather than letting the migration fail or silently drop data.
+
+**If `tenant_id` already exists**, skip the migration and just confirm the column name/type matches what the SQL in the forecaster assumes (`UUID`) — adjust the query if it's actually named differently (`org_id`, `account_id`, etc.).
+
+## 2. Thread `RabbitPublisher` through the forecaster instead of the free function
+
+**`publisher.rs`** — already has `RabbitPublisher` from before. No change needed there.
+
+**`worker/forecasting.rs`** — change both function signatures to accept the publisher:```rust
+// worker/forecasting.rs
+use sqlx::PgPool;
+use tokio::time::{interval, Duration};
+use tracing::{info, error};
+use serde_json::json;
+use crate::models::Event;
+use crate::publisher::RabbitPublisher;   // was: publish_example_event
+use chrono::Utc;
+use uuid::Uuid;
+use sqlx::Row;
+
+// Publisher is now injected, not constructed per-call and not called via
+// a free function that dials its own connection.
+pub async fn run_forecaster(pool: PgPool, publisher: RabbitPublisher) {
+    let mut ticker = interval(Duration::from_secs(3600 * 24));
+    loop {
+        ticker.tick().await;
+        info!("Running inventory depletion forecaster...");
+        if let Err(e) = forecast_inventory(&pool, &publisher).await {
+            error!("Error running forecaster: {:?}", e);
+        }
+    }
+}
+
+async fn forecast_inventory(
+    pool: &PgPool,
+    publisher: &RabbitPublisher,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let forecasts = sqlx::query(
+        r#"
+        WITH daily AS (
+            SELECT
+                tenant_id,
+                product_id,
+                day,
+                COALESCE(restocked_qty, 0) - COALESCE(deducted_qty, 0) as net_change
+            FROM analytics.inventory_daily
+            WHERE day >= NOW() - INTERVAL '30 days'
+        ),
+        cumulative AS (
+            SELECT
+                tenant_id,
+                product_id,
+                day,
+                EXTRACT(EPOCH FROM day)::float8 / 86400.0 as x,
+                SUM(net_change) OVER (PARTITION BY tenant_id, product_id ORDER BY day) as running_stock
+            FROM daily
+        ),
+        regression AS (
+            SELECT
+                tenant_id,
+                product_id,
+                regr_slope(running_stock, x) as slope,
+                COUNT(*) as n
+            FROM cumulative
+            GROUP BY tenant_id, product_id
+            HAVING COUNT(*) > 1
+        ),
+        current_stock AS (
+            SELECT tenant_id, product_id,
+                   SUM(COALESCE(restocked_qty, 0)) - SUM(COALESCE(deducted_qty, 0)) as stock
+            FROM analytics.inventory_daily
+            GROUP BY tenant_id, product_id
+        )
+        SELECT
+            r.tenant_id,
+            r.product_id,
+            r.slope,
+            cs.stock as current_stock
+        FROM regression r
+        JOIN current_stock cs ON cs.tenant_id = r.tenant_id AND cs.product_id = r.product_id
+        WHERE r.slope < 0 AND cs.stock > 0
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    for row in forecasts {
+        let tenant_id: Uuid = row.get("tenant_id");
+        let product_id: i64 = row.get("product_id");
+        let slope: f64 = row.get("slope");
+        let current_stock: i64 = row.get("current_stock");
+
+        let days_to_zero = current_stock as f64 / (-slope);
+        if days_to_zero <= 7.0 {
+            info!(
+                "Tenant {} product {} forecast to run out in {:.1} days",
+                tenant_id, product_id, days_to_zero
+            );
+            let ev = Event {
+                id: Some(Uuid::new_v4()),
+                tenant_id: Some(tenant_id),
+                event_type: "inventory.depletion_warning".to_string(),
+                event_timestamp: Some(Utc::now()),
+                data: json!({
+                    "tenant_id": tenant_id,
+                    "product_id": product_id,
+                    "days_to_zero": days_to_zero,
+                    "current_stock": current_stock,
+                    "daily_depletion_rate": -slope,
+                }),
+            };
+            if let Err(e) = publisher.publish(ev).await {
+                error!("Failed to publish depletion warning: {}", e);
+            }
+        }
+    }
+
+    Ok(())
+}
+```
+
+**`main.rs`** — build the publisher once, pass it into the spawn instead of relying on a free function that opens its own connection:
+
+```rust
+// Build once, near ai_service / db_router
+let rabbit_publisher = RabbitPublisher::new()
+    .await
+    .expect("failed to connect to AMQP broker");
+
+// ... after `pool` exists ...
+
+let pool_clone_forecaster = pool.clone();
+let forecaster_publisher = rabbit_publisher.clone(); // RabbitPublisher is Clone (Arc inside)
+spawn(async move {
+    crate::worker::forecasting::run_forecaster(pool_clone_forecaster, forecaster_publisher).await;
+});
+```
+
+If `RabbitPublisher::new()` fails at startup (broker unreachable), you probably don't want `.expect(...)` to kill the whole analytics service just because the forecaster's dependency is down — depends on whether other parts of this service also publish events via the same connection. If publishing is used elsewhere too (it looks like it is, going by `events.rs`'s `EventBus`/`EventPublisher`), then yes, fail fast at startup like `DATABASE_URL` does. If the forecaster is the *only* consumer of `RabbitPublisher` and everything else should stay up even without RabbitMQ, wrap it instead:
+
+```rust
+match RabbitPublisher::new().await {
+    Ok(publisher) => {
+        let pool_clone_forecaster = pool.clone();
+        spawn(async move {
+            crate::worker::forecasting::run_forecaster(pool_clone_forecaster, publisher).await;
+        });
+    }
+    Err(e) => {
+        error!("Forecaster disabled: could not connect to AMQP broker: {}", e);
+    }
+}
+```
+
+One more thing worth checking rather than assuming: `EventPublisher` in `events.rs` wraps `platform::streams::StreamPublisher` (Redis Streams), which is a *different* transport from `RabbitPublisher` (AMQP/RabbitMQ) in `publisher.rs`. If both are live in this codebase, you now have two independent, unrelated event-publishing paths for what looks like the same conceptual "analytics events" — worth confirming that's deliberate (e.g. Streams for internal fan-out, RabbitMQ for cross-service) rather than one being dead infrastructure left over from a migration between the two.", "Four files, four different severity levels. Two of these have bugs serious enough that I'd stop and fix them before shipping anything else — a cache whose TTL doesn't actually work, and a publisher that opens a fresh network connection on every single event.
+
+## `publisher.rs` — most severe: new AMQP connection per event
+
+```rust
+pub async fn publish_example_event(ev: Event) -> Result<(), PublishError> {
+    dotenv().ok();
+    let conn = Connection::connect(&amqp_addr, ConnectionProperties::default()).await?;
+    let channel = conn.create_channel().await?;
+    ...
+```
+
+This opens a brand-new TCP connection, does a full AMQP handshake, and declares the exchange **on every call**. The `forecaster` calls this once per at-risk product, but the name (`publish_example_event`) and the `#[allow(dead_code)]` scattered on it suggest this was scaffold code that quietly became load-bearing. Under any real traffic this will exhaust connections on the broker and add a full network round-trip of latency to every event. This needs a connection held once and reused, exactly like the HTTP-client-per-request bug from earlier files, except worse because it's a full network handshake, not an in-process struct.
+
+Also: `channel.confirm_select(...)` is never called, so the trailing `.await?` after `basic_publish` almost certainly isn't actually waiting for a broker acknowledgment — with `lapin`, publisher confirms only work once the channel is put into confirm mode. Right now the code *looks* like it waits for a delivery confirmation but likely doesn't.
+
+And: the tenant header is pulled from `ev.data.get("tenant_id")` (a JSON field inside the payload), but the `Event` struct has its own `tenant_id: Option<Uuid>` field, which the forecaster sets to `None` and never actually populates in `data` either. So the header is dead code right now — it'll never fire.
+
+```rust
+use crate::models::Event;
+use lapin::{options::*, types::FieldTable, BasicProperties, Channel, Connection, ConnectionProperties};
+use std::env;
+use std::sync::Arc;
+use thiserror::Error;
+use tokio::sync::RwLock;
+use tracing::{error, info, warn};
+
+#[derive(Error, Debug)]
+pub enum PublishError {
+    #[error("json serialisation error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("rabbitMQ error: {0}")]
+    Rabbit(#[from] lapin::Error),
+}
+
+const EXCHANGE_NAME: &str = "analytics_events_topic";
+
+/// Holds one long-lived AMQP connection/channel, reconnecting on failure.
+/// Build this ONCE at startup and share it via web::Data / Arc — do not
+/// construct it per publish call.
+#[derive(Clone)]
+pub struct RabbitPublisher {
+    amqp_addr: String,
+    channel: Arc<RwLock<Option<Channel>>>,
+}
+
+impl RabbitPublisher {
+    pub async fn new() -> Result<Self, PublishError> {
+        let amqp_addr = env::var("AMQP_ADDR")
+            .unwrap_or_else(|_| "amqp://guest:guest@127.0.0.1:5672/%2f".into());
+        let publisher = Self {
+            amqp_addr,
+            channel: Arc::new(RwLock::new(None)),
+        };
+        publisher.ensure_channel().await?;
+        Ok(publisher)
+    }
+
+    async fn ensure_channel(&self) -> Result<Channel, PublishError> {
+        {
+            let guard = self.channel.read().await;
+            if let Some(ch) = guard.as_ref() {
+                if ch.status().connected() {
+                    return Ok(ch.clone());
+                }
+            }
+        }
+        // Reconnect: only one writer rebuilds it, others reuse the result.
+        let mut guard = self.channel.write().await;
+        if let Some(ch) = guard.as_ref() {
+            if ch.status().connected() {
+                return Ok(ch.clone());
+            }
+        }
+        warn!("AMQP channel unavailable, reconnecting...");
+        let conn = Connection::connect(&self.amqp_addr, ConnectionProperties::default()).await?;
+        let channel = conn.create_channel().await?;
+        channel.confirm_select(ConfirmSelectOptions::default()).await?;
+        channel
+            .exchange_declare(
+                EXCHANGE_NAME,
+                lapin::ExchangeKind::Topic,
+                ExchangeDeclareOptions {
+                    durable: true,
+                    ..Default::default()
+                },
+                FieldTable::default(),
+            )
+            .await?;
+        *guard = Some(channel.clone());
+        Ok(channel)
+    }
+
+    pub async fn publish(&self, ev: Event) -> Result<(), PublishError> {
+        let channel = self.ensure_channel().await?;
+        let routing_key = ev.event_type.clone();
+        let payload = serde_json::to_vec(&ev)?;
+
+        let mut headers = FieldTable::default();
+        // Read the event's own tenant_id field, not a JSON sub-field that's
+        // never actually populated by callers.
+        if let Some(tenant_id) = ev.tenant_id {
+            headers.insert(
+                "x-tenant-id".into(),
+                lapin::types::AMQPValue::LongString(tenant_id.to_string().into()),
+            );
+        } else {
+            warn!("publishing event {} with no tenant_id", ev.event_type);
+        }
+
+        let confirm = channel
+            .basic_publish(
+                EXCHANGE_NAME,
+                &routing_key,
+                BasicPublishOptions::default(),
+                &payload,
+                BasicProperties::default().with_delivery_mode(2).with_headers(headers),
+            )
+            .await?
+            .await?; // now genuinely waits on a broker ack, since confirm_select is set
+
+        if confirm.is_nack() {
+            error!("broker nacked event {}", ev.event_type);
+        }
+
+        info!("Published event {:?}", ev.event_type);
+        Ok(())
+    }
+}
+```
+
+Wire it into `main.rs` once, the same way you did `ai_service`:
+```rust
+let rabbit_publisher = web::Data::new(RabbitPublisher::new().await.expect("rabbit connect"));
+// ... .app_data(rabbit_publisher.clone())
+```
+and pass it into the forecaster instead of calling a free function that dials the broker itself.
+
+## `cache.rs` — TTL is silently broken
+
+This is the one to fix first, because every caller upstream (dynamic pricing, semantic search, recommendations) trusts this cache to respect the TTL it passed in, and it doesn't.
+
+```rust
+pub async fn get(&self, key: &str) -> Option<String> {
+    if timestamp.elapsed() < std::time::Duration::from_secs(3600) { ... }
+```
+`get()` hardcodes **3600 seconds** regardless of what TTL was actually passed to `set()`. So the dynamic-pricing cache, set with a 600-second TTL, is actually treated by `get()` as valid for up to an hour — meaning stale prices, computed under different demand/inventory conditions, get served for 6x longer than intended.
+
+```rust
+pub async fn set(&self, key: &str, value: &str, ttl_seconds: u64) {
+    ...
+    cache.retain(|_, (_, timestamp)| {
+        timestamp.elapsed() < std::time::Duration::from_secs(ttl_seconds)
+    });
+}
+```
+Worse: this cleanup pass runs on *every* `set()` call and applies **the current call's `ttl_seconds` to every entry in the entire cache**, not each entry's own TTL. A `set()` for a 600-second key will purge a completely unrelated 3600-second embedding entry that's only 10 minutes old, just because 600 < 900 seconds elapsed. TTL isn't per-key here at all — it's a shared, unstable value that changes depending on whichever caller last wrote something.
+
+Fix: store the TTL alongside each entry and check it correctly in both places.
+
+```rust
+#[derive(Clone)]
+pub struct CacheService {
+    cache: std::sync::Arc
+        tokio::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant, std::time::Duration)>>,
+    >,
+}
+
+impl CacheService {
+    pub fn new() -> Self {
+        Self {
+            cache: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+
+    pub async fn get(&self, key: &str) -> Option<String> {
+        let cache = self.cache.lock().await;
+        let (value, timestamp, ttl) = cache.get(key)?;
+        if timestamp.elapsed() < *ttl {
+            Some(value.clone())
+        } else {
+            None
+        }
+    }
+
+    pub async fn set(&self, key: &str, value: &str, ttl_seconds: u64) {
+        let ttl = std::time::Duration::from_secs(ttl_seconds);
+        let mut cache = self.cache.lock().await;
+        cache.insert(key.to_string(), (value.to_string(), std::time::Instant::now(), ttl));
+        // Each entry is checked against its OWN stored ttl, not the ttl of
+        // whichever set() call happens to trigger this sweep.
+        cache.retain(|_, (_, timestamp, entry_ttl)| timestamp.elapsed() < *entry_ttl);
+    }
+
+    pub async fn invalidate(&self, pattern: &str) {
+        let mut cache = self.cache.lock().await;
+        cache.retain(|key, _| !key.contains(pattern));
+    }
+}
+```
+
+One structural note, not a bug in this file but worth knowing: this cache is a **per-process in-memory `HashMap`**. If this service ever runs as more than one replica (likely, given it has a worker/consumer split already), each instance has its own cache — a write on instance A doesn't invalidate or populate instance B's copy, so different replicas can serve different "cached" answers to the same request. `main.rs` already builds a `redis::Client` for the tenant middleware; if cross-instance consistency matters for pricing/search caches, the real fix is backing `CacheService` with Redis instead of `HashMap`. I didn't do that rewrite here since it's a bigger interface change (async Redis calls have different failure modes than a mutex) — happy to build that version if you want it, just flagging it's the difference between "correct within a process" and "correct across your fleet."
+
+## `worker/forecasting.rs` — the day-index bug is subtle but real
+
+```rust
+let idx = *day_mapping.entry(ts).or_insert_with(|| {
+    day_index_counter += 1;
+    day_index_counter
+});
+```
+
+`day_index_counter` is a single counter shared **across all products**, incremented in the order rows are scanned (`ORDER BY product_id, day ASC`). It assigns an index the first time each distinct calendar day is *seen*, globally. If product A only has sparse activity (say 3 days out of 30) and gets scanned first, those 3 days claim indices 1, 2, 3. When product B — with a full 30-day history — is scanned next, its early days get fresh indices (4, 5, 6…) *until* it hits one of the days product A already claimed, at which point it reuses that day's index instead of continuing sequentially. The x-axis for product B's regression ends up with random jumps and reused values that don't correspond to real day-to-day spacing, which corrupts the slope calculation — the whole depletion forecast is computed on a scrambled timeline for any product that doesn't happen to be scanned first.
+
+The fix is to derive the x-value from the actual calendar date (days-since-epoch, or days-since-window-start), not an insertion-order counter that's shared across unrelated products.
+
+Separately: **this file has zero tenant awareness.** The query has no `tenant_id` filter, `current_stock` is summed with no tenant scoping, and — most tellingly — the published event hardcodes `tenant_id: None`. Given every other handler in this codebase carefully enforces tenant isolation, a background job that aggregates `product_id`s across all tenants and fires depletion alerts with no tenant attached is a real gap: if `product_id` isn't guaranteed globally unique across tenants, this can mix different tenants' inventory into one forecast; and even if IDs are globally unique, downstream consumers of `inventory.depletion_warning` have no way to route the alert to the right tenant.
+
+Given Postgres has built-in regression aggregates, pushing this into SQL fixes the day-index bug for free (correct date-based x-axis) and adds tenant grouping in one pass instead of a client-side loop:
+
+```rust
+async fn forecast_inventory(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    // Regression computed in SQL: x = actual day offset (not scan order),
+    // grouped per (tenant_id, product_id) so tenants and products never mix.
+    let forecasts = sqlx::query(
+        r#"
+        WITH daily AS (
+            SELECT
+                tenant_id,
+                product_id,
+                day,
+                COALESCE(restocked_qty, 0) - COALESCE(deducted_qty, 0) as net_change
+            FROM analytics.inventory_daily
+            WHERE day >= NOW() - INTERVAL '30 days'
+        ),
+        cumulative AS (
+            SELECT
+                tenant_id,
+                product_id,
+                day,
+                EXTRACT(EPOCH FROM day)::float8 / 86400.0 as x,
+                SUM(net_change) OVER (PARTITION BY tenant_id, product_id ORDER BY day) as running_stock
+            FROM daily
+        ),
+        regression AS (
+            SELECT
+                tenant_id,
+                product_id,
+                regr_slope(running_stock, x) as slope,
+                COUNT(*) as n
+            FROM cumulative
+            GROUP BY tenant_id, product_id
+            HAVING COUNT(*) > 1
+        ),
+        current_stock AS (
+            SELECT tenant_id, product_id,
+                   SUM(COALESCE(restocked_qty, 0)) - SUM(COALESCE(deducted_qty, 0)) as stock
+            FROM analytics.inventory_daily
+            GROUP BY tenant_id, product_id
+        )
+        SELECT
+            r.tenant_id,
+            r.product_id,
+            r.slope,
+            cs.stock as current_stock
+        FROM regression r
+        JOIN current_stock cs ON cs.tenant_id = r.tenant_id AND cs.product_id = r.product_id
+        WHERE r.slope < 0 AND cs.stock > 0
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    for row in forecasts {
+        let tenant_id: Uuid = row.get("tenant_id");
+        let product_id: i64 = row.get("product_id");
+        let slope: f64 = row.get("slope");
+        let current_stock: i64 = row.get("current_stock");
+
+        let days_to_zero = current_stock as f64 / (-slope);
+        if days_to_zero <= 7.0 {
+            info!(
+                "Tenant {} product {} forecast to run out in {:.1} days",
+                tenant_id, product_id, days_to_zero
+            );
+            let ev = Event {
+                id: Some(Uuid::new_v4()),
+                tenant_id: Some(tenant_id), // was hardcoded None
+                event_type: "inventory.depletion_warning".to_string(),
+                event_timestamp: Some(Utc::now()),
+                data: json!({
+                    "tenant_id": tenant_id,
+                    "product_id": product_id,
+                    "days_to_zero": days_to_zero,
+                    "current_stock": current_stock,
+                    "daily_depletion_rate": -slope,
+                }),
+            };
+            if let Err(e) = publisher.publish(ev).await {
+                error!("Failed to publish depletion warning: {}", e);
+            }
+        }
+    }
+
+    Ok(())
+}
+```
+
+(Assumes `run_forecaster` now takes a `RabbitPublisher` instead of calling the free function, and that `analytics.inventory_daily` actually has a `tenant_id` column — if it doesn't yet, that's the real fix needed before this job is safe to run against multi-tenant data at all.)
+
+This also drops the entire client-side `HashMap`/linear-regression loop, the N+1 "current stock" query per product, and the day-index bug simultaneously, since Postgres now owns both the date math and the aggregation.
+
+## `events.rs` — minor, but worth naming
+
+No bugs that will misbehave silently, but one real gap: `subscribe()` only ever appends to `subscribers: Vec<(String, EventHandler)>` — there's no `unsubscribe`. If anything ever subscribes dynamically (per-request, per-connection, etc.) rather than once at startup, this Vec grows forever and old handlers keep firing for events they no longer care about. If every subscription in your codebase happens exactly once at boot and lives for the process lifetime, this is fine as-is; if not, it needs subscription IDs and a `remove` path. I'd leave this alone until you know which case you're in, rather than adding removal machinery you may not need.", "Registering it is the easy part — but this `main.rs` has several bugs that will stop it from compiling or working correctly even after you add the line, so let me walk through what's actually needed.
+
+## Bugs blocking this specific change
+
+**1. `model_endpoint` is used but never defined.**
+```rust
+let service = RecommendationService::new(pool.clone(), model_endpoint);
+```
+There's no `let model_endpoint = ...` anywhere in this file. You already have the pattern for this two lines above with `ml_endpoint`/`cv_endpoint` — need the same for the recommendation service. Don't reuse `ML_SERVICE_URL` blindly; that's the endpoint for `AIService` (embeddings/CV), and the recommendation handler previously read a *separate* var, `ML_MODEL_ENDPOINT`. Keep them distinct unless you know they're actually the same backend — silently merging two config knobs into one is the kind of thing that works in dev and breaks when someone points recommendations at a different model server than search.
+
+**2. It's never wrapped in `web::Data`, and never registered.** You construct `service` but there's no `web::Data::new(service)` and no `.app_data(...)` call for it — so even once it compiles, any handler expecting `web::Data<RecommendationService>` will get a runtime "app data not configured" 500, not a compile error, since Actix resolves this at request time.
+
+**3. `pool.clone()` is passed to `.app_data()` directly, not wrapped.**
+```rust
+.app_data(pool.clone())
+```
+`pool` is a raw `PgPool`. Actix's extractor `web::Data<PgPool>` looks specifically for `Data<PgPool>` in the app registry — a bare `PgPool` inserted via `.app_data()` won't satisfy that extractor. This needs `.app_data(web::Data::new(pool.clone()))`, or better, build one `web::Data<PgPool>` once and clone that everywhere (which is exactly the pattern you already used correctly for `ai_service`, `repo`, `db_router`, `redis_client`).
+
+**4. `db_pool.clone()` inside the worker builder references a variable that doesn't exist.** Only `pool` is defined in this file — `db_pool` will fail to compile. This is unrelated to the recommendation service but sits right above where you're wiring things up, and it'll block the whole binary from building regardless of the fix below.
+
+## The fix
+
+```rust
+// --- near your other endpoint env vars ---
+let ml_endpoint = std::env::var("ML_SERVICE_URL")
+    .unwrap_or_else(|_| "http://localhost:8000".to_string());
+let cv_endpoint = std::env::var("CV_SERVICE_URL")
+    .unwrap_or_else(|_| "http://localhost:8001".to_string());
+let recommendation_model_endpoint = std::env::var("ML_MODEL_ENDPOINT")
+    .unwrap_or_else(|_| "http://localhost:8000".to_string());
+
+let ai_service = web::Data::new(AIService::new(ml_endpoint, cv_endpoint));
+
+// --- wrap the pool once, reuse everywhere instead of raw pool.clone() ---
+let pool_data = web::Data::new(pool.clone());
+
+// ... after `pool` is created and migrations have run ...
+
+// --- build the recommendation service ONCE, same pattern as ai_service ---
+let recommendation_service = web::Data::new(
+    RecommendationService::new(pool.clone(), recommendation_model_endpoint)
+);
+```
+
+Then in the `HttpServer::new(move || ...)` closure:
+
+```rust
+let _ = HttpServer::new(move || {
+    App::new()
+        .service(
+            SwaggerUi::new("/swagger-ui/{_:.*}")
+                .url("/api-docs/openapi.json", ApiDoc::openapi()),
+        )
+        .app_data(pool_data.clone())                 // fixed: was bare pool.clone()
+        .app_data(repo.clone())
+        .app_data(storage_ye.clone())
+        .app_data(ai_service.clone())
+        .app_data(recommendation_service.clone())     // <-- the new registration
+        .app_data(rabbitconsume.clone())
+        .app_data(db_router.clone())
+        .app_data(redis_client.clone())
+        .wrap(middleware.clone())
+        .configure(reporting::configure)
+        .configure(recommendations::configure)
+        .configure(routes::configure)
+        .configure(generated_routes::configure)
+})
+.bind(format!("0.0.0.0:{}", port))?
+.run()
+.await;
+```
+
+Two more things worth flagging while you're in here, since they interact with what "MAX" means for correctness, not just style:
+
+- **`.configure(analytics::reporting::configure)`** — this only compiles if your crate itself is literally named `analytics` (so `analytics::reporting` resolves to the same module as `crate::reporting`). If that's intentional, fine; if it's a copy-paste leftover from another crate, it should just be `reporting::configure` / `recommendations::configure` as I wrote above. Worth a quick check of your `Cargo.toml` package name.
+- **The Redis fallback silently swallows a missing `REDIS_URL` and connects to `localhost:6379` instead** (`eprintln!("⚠️ REDIS_URL not set — using noop client.")` — the comment says "noop client" but it actually opens a real connection to localhost). In a deployed environment where Redis isn't at localhost, this doesn't fail loudly at startup — it'll fail lazily on the first cache operation, which is a much worse place to discover a missing config value. If `REDIS_URL` is required in production, this should be `env::var("REDIS_URL").expect(...)` like `DATABASE_URL` is, not a silent fallback.
+
+With `recommendation_service` registered this way, the handler signature from before — `service: web::Data<RecommendationService>` — will resolve correctly, and `RecommendationService::new(...)` runs exactly once at process startup instead of per-request.", "Two different severity tiers here — the reports file has a genuine security hole, the recommendation file has a query that will crash at runtime and a struct that won't compile. Let's go through both.
+
+## Reports file — critical bug
+
+```rust
+let tenant_id = req
+    .extensions()
+    .get::<TenantContext>()
+    .map(|c| c.tenant_id)
+    .unwrap_or_else(Uuid::new_v4);
+```
+
+This appears in **both** `create_report` and `generate_report_now`. If tenant context is ever missing — a middleware misconfiguration, a route mounted outside the tenant-resolving scope, a bug in an upstream service — this doesn't reject the request. It silently invents a random tenant and writes the report under it. That's not a graceful fallback, it's a bypass: the one thing standing between "authenticated request" and "arbitrary write with no tenant" quietly disappears. Every other handler you've shown me (including the recommendation handlers below) correctly does `.ok_or_else(|| Unauthorized)?`. This is the only place that doesn't, and it's a write path, which makes it worse than a leaky read.
+
+`eprintln!` for errors also means these failures go to stderr instead of your tracing pipeline — invisible in structured logs/alerts.
+
+## Recommendation file — two real bugs, not style issues
+
+**1. Won't compile.** In both `get_trending_recommendations` and `get_similar_products`:
+
+```rust
+Ok(HttpResponse::Ok().json(RecommendationsResponse {
+    ...
+    items,                                   // <- moved here
+    pagination: PaginationInfo {
+        total: items.len() as i64,           // <- used after move, same literal
+        ...
+```
+
+Struct-literal fields evaluate in written order, so `items` is moved before `items.len()` is evaluated. This is a "use after move" compile error, not a runtime issue — capture the length first.
+
+**2. The collaborative-filtering query will throw a runtime Postgres error on real data**, not just return wrong numbers. The `similar_users` CTE does:
+
+```sql
+COALESCE(
+    (
+        SELECT feature_vector <=> (SELECT feature_vector FROM user_ml_features WHERE tenant_id = $1 AND user_id = $2)
+        FROM user_ml_features u2
+        WHERE u2.tenant_id = $1 AND u2.user_id != $2
+        ORDER BY feature_vector <=> (...)
+        LIMIT 50
+    ),
+    0.5
+) as similarity
+```
+
+That inner subquery isn't correlated to the outer `u2` row at all — it independently re-selects up to 50 rows and tries to use the whole result as a single scalar. Postgres will raise `more than one row returned by a subquery used as an expression` the moment there's more than one candidate user, which is essentially always. This isn't a "could be more efficient" issue, it's a "this 500s in production" issue.
+
+**Smaller but real:**
+- `hybrid_recommendations` sets `category_id: Some(Uuid::nil())` with a comment "will be filled later" — it never is, so every hybrid result reports a fake nil category in the response.
+- `get_similar_products` hardcodes `1 as rank` for every row instead of `ROW_NUMBER()`.
+- `trending_recommendations`'s week-over-week `LAG(..., 7)` is computed over a range already restricted to the last 7 days, so there typically aren't 7 prior daily buckets to look back across — `growth` comes back `NULL` for most products and the `WHERE growth > 0` filter drops them, likely returning nothing.
+- `get_recommendation_count` swallows all DB errors into `0` via `.unwrap_or(0)`, so a genuine DB failure silently reports "0 results, 0 total" instead of erroring.
+- `RecommendationHandler::new(pool, model_endpoint)` — and the `MLModelService` + fresh `reqwest::Client` inside it — gets rebuilt on every single request to `get_personalized_feed`, plus `std::env::var(...)` re-read per call. Same pattern as your other endpoints; should be built once at startup and injected via `web::Data`.
+- `exclude_seen` is documented in the OpenAPI spec but never actually used to filter anything — misleading API contract.
+
+Since you don't have the model structs, here they are, inferred from how they're used in the queries and handlers — **please check these against your actual DB migrations**, since I'm reconstructing them from usage, not ground truth:
+
+```rust
+// models.rs
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecommendationAlgorithm {
+    CollaborativeFiltering,
+    ContentBased,
+    Hybrid,
+    Personalized,
+    Popularity,
+    Trending,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecommendationReason {
+    CollaborativeFiltering,
+    ContentBased,
+    Personalized,
+    Popular,
+    Trending,
+    Hybrid,
+}
+
+// Decodes straight from the TEXT literal ('Trending', 'Popular', etc.)
+// returned by the SQL queries below.
+impl sqlx::Type<sqlx::Postgres> for RecommendationReason {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        <String as sqlx::Type<sqlx::Postgres>>::type_info()
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Postgres> for RecommendationReason {
+    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+        let s = <String as sqlx::Decode<sqlx::Postgres>>::decode(value)?;
+        Ok(match s.as_str() {
+            "CollaborativeFiltering" => RecommendationReason::CollaborativeFiltering,
+            "ContentBased" => RecommendationReason::ContentBased,
+            "Personalized" => RecommendationReason::Personalized,
+            "Popular" => RecommendationReason::Popular,
+            "Trending" => RecommendationReason::Trending,
+            other => {
+                tracing::warn!("unrecognized recommendation reason from DB: {other}");
+                RecommendationReason::Hybrid
+            }
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RecommendationQuery {
+    pub buyer_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub product_id: Option<Uuid>,
+    pub limit: Option<i32>,
+    pub offset: Option<i32>,
+    pub algorithm: Option<RecommendationAlgorithm>,
+    pub exclude_seen: Option<bool>,
+}
+
+/// Internal row shape used inside the service layer, populated either
+/// directly from SQL (via sqlx::query_as) or built in-memory by the
+/// hybrid ensemble merge — hence `reasons` is optional/default.
+#[derive(Debug, Clone, FromRow)]
+pub struct RecommendationItem {
+    pub product_id: Uuid,
+    pub category_id: Option<Uuid>,
+    pub score: f64,
+    #[sqlx(default)]
+    pub reason: Option<String>,
+    #[sqlx(default)]
+    pub metadata: Option<serde_json::Value>,
+    #[sqlx(default)]
+    pub reasons: Vec<String>,
+}
+
+/// Public-facing row, returned directly by sqlx::query_as in the
+/// trending/similar-products handlers.
+#[derive(Debug, Serialize, FromRow)]
+pub struct RecommendedItem {
+    pub product_id: Uuid,
+    pub category_id: Uuid,
+    pub score: f64,
+    pub reason: RecommendationReason,
+    pub metadata: serde_json::Value,
+    pub rank: i32,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginationInfo {
+    pub limit: i32,
+    pub offset: i32,
+    pub total: i64,
+    pub pages: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecommendationMetadata {
+    pub computation_time_ms: i64,
+    pub cache_hit: bool,
+    pub alternative_count: i32,
+    pub algorithm_version: String,
+    pub model_metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecommendationsResponse {
+    pub algorithm_version: String,
+    pub algorithm: RecommendationAlgorithm,
+    pub items: Vec<RecommendedItem>,
+    pub pagination: PaginationInfo,
+    pub metadata: RecommendationMetadata,
+}
+```
+
+```rust
+// errors.rs
+use actix_web::{HttpResponse, ResponseError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RecommendationError {
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+    #[error("validation error: {0}")]
+    Validation(String),
+    #[error("database error: {0}")]
+    Database(String),
+    #[error("external service error: {0}")]
+    ExternalService(String),
+    #[error("error: {0}")]
+    General(String),
+}
+
+impl ResponseError for RecommendationError {
+    fn error_response(&self) -> HttpResponse {
+        match self {
+            RecommendationError::Unauthorized(msg) => HttpResponse::Unauthorized().json(serde_json::json!({ "error": msg })),
+            RecommendationError::Validation(msg) => HttpResponse::BadRequest().json(serde_json::json!({ "error": msg })),
+            RecommendationError::Database(msg) => {
+                tracing::error!("database error: {msg}");
+                HttpResponse::InternalServerError().json(serde_json::json!({ "error": "internal error" }))
+            }
+            RecommendationError::ExternalService(msg) => {
+                tracing::error!("external service error: {msg}");
+                HttpResponse::BadGateway().json(serde_json::json!({ "error": "upstream service error" }))
+            }
+            RecommendationError::General(msg) => {
+                tracing::error!("recommendation error: {msg}");
+                HttpResponse::InternalServerError().json(serde_json::json!({ "error": "internal error" }))
+            }
+        }
+    }
+}
+```
+
+Now the fixed reports file:
+
+```rust
+use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder};
+use chrono::{DateTime, Utc};
+use platform::tenant::TenantContext;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tracing::error;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateReportRequest {
+    pub name: String,
+    pub description: Option<String>,
+    pub report_type: String,
+    pub configuration: serde_json::Value,
+    pub schedule: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReportResponse {
+    pub id: Uuid,
+    pub name: String,
+    pub report_type: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TaskResponse {
+    pub task_id: Uuid,
+    pub status: String,
+}
+
+// Allowed report types, checked explicitly instead of trusting client input
+// verbatim — this string likely drives which generator code path runs
+// downstream, so an unrecognized value should fail here, not there.
+const ALLOWED_REPORT_TYPES: &[&str] = &["sales", "inventory", "customer", "financial", "custom"];
+
+#[utoipa::path(
+    post,
+    path = "/reports",
+    request_body = CreateReportRequest,
+    responses(
+        (status = 201, description = "Report created", body = ReportResponse),
+        (status = 400, description = "Bad request"),
+        (status = 401, description = "Unauthorized"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn create_report(
+    pool: web::Data<PgPool>,
+    req_body: web::Json<CreateReportRequest>,
+    req: HttpRequest,
+) -> Result<impl Responder, actix_web::Error> {
+    // Never fabricate a tenant on missing context — that's an auth bypass,
+    // not a fallback. Reject the request instead.
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .map(|c| c.tenant_id)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("Missing tenant context"))?;
+
+    if req_body.name.trim().is_empty() {
+        return Err(actix_web::error::ErrorBadRequest("name cannot be empty"));
+    }
+    if !ALLOWED_REPORT_TYPES.contains(&req_body.report_type.as_str()) {
+        return Err(actix_web::error::ErrorBadRequest(format!(
+            "invalid report_type; expected one of {:?}",
+            ALLOWED_REPORT_TYPES
+        )));
+    }
+    if let Some(schedule) = &req_body.schedule {
+        if cron::Schedule::from_str(schedule).is_err() {
+            // Using the `cron` crate here as an example validator — swap for
+            // whatever your scheduler actually parses. The point is: don't
+            // let an unparseable cron string reach the scheduler at all.
+            return Err(actix_web::error::ErrorBadRequest("invalid cron schedule expression"));
+        }
+    }
+
+    let report_id = Uuid::new_v4();
+    let query = r#"
+        INSERT INTO saved_reports (id, tenant_id, name, description, report_type, configuration, schedule)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, name, report_type, created_at
+    "#;
+
+    let row = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>)>(query)
+        .bind(report_id)
+        .bind(tenant_id)
+        .bind(&req_body.name)
+        .bind(&req_body.description)
+        .bind(&req_body.report_type)
+        .bind(&req_body.configuration)
+        .bind(&req_body.schedule)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!("failed to create report for tenant {}: {}", tenant_id, e);
+            actix_web::error::ErrorInternalServerError("failed to create report")
+        })?;
+
+    Ok(HttpResponse::Created().json(ReportResponse {
+        id: row.0,
+        name: row.1,
+        report_type: row.2,
+        status: "created".to_string(),
+        created_at: row.3,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/reports/{report_id}/generate",
+    responses(
+        (status = 202, description = "Report generation queued", body = TaskResponse),
+        (status = 401, description = "Unauthorized"),
+        (status = 404, description = "Report not found"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn generate_report_now(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+    req: HttpRequest,
+) -> Result<impl Responder, actix_web::Error> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .map(|c| c.tenant_id)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("Missing tenant context"))?;
+
+    let report_id = path.into_inner();
+
+    // Verify the report exists AND belongs to this tenant before queuing
+    // work against it — otherwise any authenticated caller could enqueue
+    // generation for a report_id belonging to a different tenant just by
+    // guessing/enumerating UUIDs, since the INSERT below never checked.
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM saved_reports WHERE id = $1 AND tenant_id = $2)",
+    )
+    .bind(report_id)
+    .bind(tenant_id)
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!("failed to look up report {}: {}", report_id, e);
+        actix_web::error::ErrorInternalServerError("internal error")
+    })?;
+
+    if !exists {
+        return Err(actix_web::error::ErrorNotFound("report not found"));
+    }
+
+    let task_id = Uuid::new_v4();
+    let query = r#"
+        INSERT INTO report_generation_tasks (id, tenant_id, report_id, status)
+        VALUES ($1, $2, $3, 'pending')
+        RETURNING id
+    "#;
+
+    sqlx::query_as::<_, (Uuid,)>(query)
+        .bind(task_id)
+        .bind(tenant_id)
+        .bind(report_id)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!("failed to queue report generation for {}: {}", report_id, e);
+            actix_web::error::ErrorInternalServerError("failed to queue report generation")
+        })?;
+
+    Ok(HttpResponse::Accepted().json(TaskResponse {
+        task_id,
+        status: "pending".to_string(),
+    }))
+}
+
+pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/reports")
+            .route("", web::post().to(create_report))
+            .route("/{report_id}/generate", web::post().to(generate_report_now)),
+    );
+}
+```
+
+I invented the `cron` crate call as a placeholder for schedule validation — swap it for whatever actually parses your schedule strings downstream, or drop that block if scheduling isn't wired up yet. The report-type whitelist is also a guess at your actual types; adjust the list to match reality.
+
+For the recommendation file, given its size, here are the concrete fixes rather than repasting every unchanged function — apply these to the file you have:
+
+```rust
+// Fix 1: capture length before moving `items` into the response
+// In BOTH get_trending_recommendations and get_similar_products:
+let total = items.len() as i64;
+Ok(HttpResponse::Ok().json(RecommendationsResponse {
+    algorithm_version: "v4.0_trending".to_string(),
+    algorithm: RecommendationAlgorithm::Trending,
+    items,
+    pagination: PaginationInfo {
+        limit,
+        offset: 0,
+        total, // was `items.len() as i64` — use-after-move
+        pages: 1,
+    },
+    metadata: RecommendationMetadata { /* unchanged */ ..Default::default() },
+}))
+```
+
+```rust
+// Fix 2: get_similar_products needs a real rank, not a hardcoded 1
+// Replace the final SELECT with:
+SELECT
+    sp.product_id,
+    sp.category_id,
+    sp.similarity as score,
+    'ContentBased' as reason,
+    jsonb_build_object(
+        'similarity_score', sp.similarity,
+        'recommendation_type', 'similar_products'
+    ) as metadata,
+    ROW_NUMBER() OVER (ORDER BY sp.similarity DESC) as rank
+FROM similar_products sp
+```
+
+```rust
+// Fix 3: collaborative_filtering — the similar_users CTE's scalar subquery
+// isn't correlated and will throw "more than one row returned by a
+// subquery used as an expression" whenever more than one candidate exists.
+// Also skip the query entirely if the buyer has no feature vector yet.
+async fn collaborative_filtering(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    query: &RecommendationQuery,
+) -> Result<Vec<RecommendationItem>, RecommendationError> {
+    let buyer_id = query.buyer_id.ok_or_else(|| {
+        RecommendationError::Validation("buyer_id required for collaborative filtering".to_string())
+    })?;
+    let limit = query.limit.unwrap_or(20);
+    let offset = query.offset.unwrap_or(0);
+
+    let has_features: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM user_ml_features WHERE tenant_id = $1 AND user_id = $2)",
+    )
+    .bind(tenant_id)
+    .bind(buyer_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    if !has_features {
+        return Ok(Vec::new());
+    }
+
+    let items = sqlx::query_as::<_, RecommendationItem>(
+        r#"
+        WITH target_vec AS (
+            SELECT feature_vector FROM user_ml_features WHERE tenant_id = $1 AND user_id = $2
+        ),
+        similar_users AS (
+            SELECT
+                u2.user_id,
+                (u2.feature_vector <=> (SELECT feature_vector FROM target_vec)) as distance
+            FROM user_ml_features u2
+            WHERE u2.tenant_id = $1 AND u2.user_id != $2
+            ORDER BY distance ASC
+            LIMIT 50
+        ),
+        weighted_products AS (
+            SELECT
+                pi.product_id,
+                p.category_id,
+                SUM((1 - su.distance) * pi.engagement_score) as weighted_score,
+                COUNT(DISTINCT su.user_id) as user_count,
+                AVG(pi.engagement_score) as avg_score
+            FROM similar_users su
+            JOIN product_interactions pi ON pi.user_id = su.user_id
+            JOIN products p ON p.id = pi.product_id AND p.tenant_id = $1
+            WHERE pi.product_id NOT IN (
+                SELECT product_id FROM product_interactions
+                WHERE user_id = $2 AND engagement_score > 0.5
+            )
+            GROUP BY pi.product_id, p.category_id
+        )
+        SELECT
+            wp.product_id,
+            wp.category_id,
+            (wp.weighted_score / NULLIF(wp.user_count, 0)) as score,
+            'CollaborativeFiltering' as reason,
+            jsonb_build_object(
+                'similar_users_count', wp.user_count,
+                'avg_score', wp.avg_score,
+                'recommendation_type', 'collaborative'
+            ) as metadata
+        FROM weighted_products wp
+        WHERE wp.weighted_score > 0
+        ORDER BY score DESC
+        LIMIT $3 OFFSET $4
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(buyer_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    Ok(items)
+}
+```
+
+```rust
+// Fix 4: trending_recommendations — the previous LAG(7)-over-a-7-day-window
+// setup rarely has 7 prior daily buckets to compare against, so growth is
+// almost always NULL and gets filtered out. Compare two clean weekly windows
+// instead.
+async fn trending_recommendations(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    query: &RecommendationQuery,
+) -> Result<Vec<RecommendationItem>, RecommendationError> {
+    let limit = query.limit.unwrap_or(20);
+    let offset = query.offset.unwrap_or(0);
+
+    let items = sqlx::query_as::<_, RecommendationItem>(
+        r#"
+        WITH recent AS (
+            SELECT p.id as product_id, p.category_id, COUNT(*) as recent_count
+            FROM products p
+            JOIN product_interactions pi ON pi.product_id = p.id
+            WHERE p.tenant_id = $1 AND pi.created_at > NOW() - INTERVAL '7 days'
+            GROUP BY p.id, p.category_id
+        ),
+        previous AS (
+            SELECT p.id as product_id, COUNT(*) as previous_count
+            FROM products p
+            JOIN product_interactions pi ON pi.product_id = p.id
+            WHERE p.tenant_id = $1
+                AND pi.created_at > NOW() - INTERVAL '14 days'
+                AND pi.created_at <= NOW() - INTERVAL '7 days'
+            GROUP BY p.id
+        )
+        SELECT
+            r.product_id,
+            r.category_id,
+            (r.recent_count * 0.7 + (r.recent_count - COALESCE(pr.previous_count, 0)) * 0.3) as score,
+            'Trending' as reason,
+            jsonb_build_object(
+                'recent_interactions', r.recent_count,
+                'previous_interactions', COALESCE(pr.previous_count, 0),
+                'growth', r.recent_count - COALESCE(pr.previous_count, 0),
+                'recommendation_type', 'trending'
+            ) as metadata
+        FROM recent r
+        LEFT JOIN previous pr ON pr.product_id = r.product_id
+        WHERE (r.recent_count - COALESCE(pr.previous_count, 0)) > 0
+        ORDER BY score DESC
+        LIMIT $2 OFFSET $3
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    Ok(items)
+}
+```
+
+```rust
+// Fix 5: hybrid_recommendations was discarding category_id ("will be
+// filled later" — never was) and swallowing per-algorithm errors silently.
+// Track the real category per product and log when a sub-algorithm fails
+// instead of quietly treating it as empty.
+async fn hybrid_recommendations(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    query: &RecommendationQuery,
+) -> Result<Vec<RecommendationItem>, RecommendationError> {
+    let collaborative = self.collaborative_filtering(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("collaborative_filtering failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+    let content = self.content_based(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("content_based failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+    let popularity = self.popularity_recommendations(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("popularity_recommendations failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+    let trending = self.trending_recommendations(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("trending_recommendations failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+
+    let mut ensemble_map: HashMap<Uuid, (f64, Option<Uuid>, Vec<String>)> = HashMap::new();
+    for (weight, items) in [
+        (0.4, collaborative),
+        (0.3, content),
+        (0.2, popularity),
+        (0.1, trending),
+    ] {
+        for item in items {
+            let entry = ensemble_map.entry(item.product_id).or_insert((0.0, None, Vec::new()));
+            entry.0 += item.score * weight;
+            if entry.1.is_none() {
+                entry.1 = item.category_id; // keep the real category, not nil
+            }
+            if let Some(reason) = &item.reason {
+                entry.2.push(reason.clone());
+            }
+        }
+    }
+
+    let mut results: Vec<RecommendationItem> = ensemble_map
+        .into_iter()
+        .map(|(product_id, (score, category_id, reasons))| RecommendationItem {
+            product_id,
+            category_id,
+            score,
+            reason: Some("Hybrid".to_string()),
+            metadata: Some(serde_json::json!({
+                "ensemble_score": score,
+                "reasons": reasons,
+                "recommendation_type": "hybrid"
+            })),
+            reasons,
+        })
+        .collect();
+
+    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+
+    let limit = query.limit.unwrap_or(20) as usize;
+    let offset = query.offset.unwrap_or(0) as usize;
+    Ok(results.into_iter().skip(offset).take(limit).collect())
+}
+```
+
+```rust
+// Fix 6: don't swallow real DB failures as "0 total" — that silently lies
+// about pagination on genuine errors instead of surfacing them.
+async fn get_recommendation_count(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    _query: &RecommendationQuery,
+) -> Result<i64, RecommendationError> {
+    sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT p.id) FROM products p WHERE p.tenant_id = $1 AND p.deleted_at IS NULL",
+    )
+    .bind(tenant_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))
+}
+```
+
+```rust
+// Fix 7: build RecommendationService once at startup, not per-request.
+// Register it as app_data in your main.rs / configure():
+//   let service = RecommendationService::new(pool.clone(), model_endpoint);
+//   App::new().app_data(web::Data::new(service))...
+pub async fn get_personalized_feed(
+    service: web::Data<RecommendationService>,
+    query: web::Query<RecommendationQuery>,
+    req: HttpRequest,
+) -> Result<impl Responder, RecommendationError> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| RecommendationError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+    let response = service.get_personalized_feed(tenant_id, &query, &req).await?;
+    Ok(HttpResponse::Ok().json(response))
+}
+```
+
+`get_trending_recommendations` and `get_similar_products` don't need `RecommendationService` or `MLModelService` at all since they hit the pool directly — leave them taking `web::Data<PgPool>` as-is, just with the two fixes above applied.
+
+One thing I did *not* fix: `MLModelService::get_embeddings`/`get_similarity` are fully unused by every algorithm in this file — all of them query `product_ml_features`/`user_ml_features` directly via pgvector instead of calling the ML endpoint at request time. That's either dead code left over from an earlier design, or the plan is to wire it in later. Worth confirming which, since right now it's a client, a cache, and a config value that exist for no reason.", "Two different severity tiers here — the reports file has a genuine security hole, the recommendation file has a query that will crash at runtime and a struct that won't compile. Let's go through both.
+
+## Reports file — critical bug
+
+```rust
+let tenant_id = req
+    .extensions()
+    .get::<TenantContext>()
+    .map(|c| c.tenant_id)
+    .unwrap_or_else(Uuid::new_v4);
+```
+
+This appears in **both** `create_report` and `generate_report_now`. If tenant context is ever missing — a middleware misconfiguration, a route mounted outside the tenant-resolving scope, a bug in an upstream service — this doesn't reject the request. It silently invents a random tenant and writes the report under it. That's not a graceful fallback, it's a bypass: the one thing standing between "authenticated request" and "arbitrary write with no tenant" quietly disappears. Every other handler you've shown me (including the recommendation handlers below) correctly does `.ok_or_else(|| Unauthorized)?`. This is the only place that doesn't, and it's a write path, which makes it worse than a leaky read.
+
+`eprintln!` for errors also means these failures go to stderr instead of your tracing pipeline — invisible in structured logs/alerts.
+
+## Recommendation file — two real bugs, not style issues
+
+**1. Won't compile.** In both `get_trending_recommendations` and `get_similar_products`:
+
+```rust
+Ok(HttpResponse::Ok().json(RecommendationsResponse {
+    ...
+    items,                                   // <- moved here
+    pagination: PaginationInfo {
+        total: items.len() as i64,           // <- used after move, same literal
+        ...
+```
+
+Struct-literal fields evaluate in written order, so `items` is moved before `items.len()` is evaluated. This is a "use after move" compile error, not a runtime issue — capture the length first.
+
+**2. The collaborative-filtering query will throw a runtime Postgres error on real data**, not just return wrong numbers. The `similar_users` CTE does:
+
+```sql
+COALESCE(
+    (
+        SELECT feature_vector <=> (SELECT feature_vector FROM user_ml_features WHERE tenant_id = $1 AND user_id = $2)
+        FROM user_ml_features u2
+        WHERE u2.tenant_id = $1 AND u2.user_id != $2
+        ORDER BY feature_vector <=> (...)
+        LIMIT 50
+    ),
+    0.5
+) as similarity
+```
+
+That inner subquery isn't correlated to the outer `u2` row at all — it independently re-selects up to 50 rows and tries to use the whole result as a single scalar. Postgres will raise `more than one row returned by a subquery used as an expression` the moment there's more than one candidate user, which is essentially always. This isn't a "could be more efficient" issue, it's a "this 500s in production" issue.
+
+**Smaller but real:**
+- `hybrid_recommendations` sets `category_id: Some(Uuid::nil())` with a comment "will be filled later" — it never is, so every hybrid result reports a fake nil category in the response.
+- `get_similar_products` hardcodes `1 as rank` for every row instead of `ROW_NUMBER()`.
+- `trending_recommendations`'s week-over-week `LAG(..., 7)` is computed over a range already restricted to the last 7 days, so there typically aren't 7 prior daily buckets to look back across — `growth` comes back `NULL` for most products and the `WHERE growth > 0` filter drops them, likely returning nothing.
+- `get_recommendation_count` swallows all DB errors into `0` via `.unwrap_or(0)`, so a genuine DB failure silently reports "0 results, 0 total" instead of erroring.
+- `RecommendationHandler::new(pool, model_endpoint)` — and the `MLModelService` + fresh `reqwest::Client` inside it — gets rebuilt on every single request to `get_personalized_feed`, plus `std::env::var(...)` re-read per call. Same pattern as your other endpoints; should be built once at startup and injected via `web::Data`.
+- `exclude_seen` is documented in the OpenAPI spec but never actually used to filter anything — misleading API contract.
+
+Since you don't have the model structs, here they are, inferred from how they're used in the queries and handlers — **please check these against your actual DB migrations**, since I'm reconstructing them from usage, not ground truth:
+
+```rust
+// models.rs
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecommendationAlgorithm {
+    CollaborativeFiltering,
+    ContentBased,
+    Hybrid,
+    Personalized,
+    Popularity,
+    Trending,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecommendationReason {
+    CollaborativeFiltering,
+    ContentBased,
+    Personalized,
+    Popular,
+    Trending,
+    Hybrid,
+}
+
+// Decodes straight from the TEXT literal ('Trending', 'Popular', etc.)
+// returned by the SQL queries below.
+impl sqlx::Type<sqlx::Postgres> for RecommendationReason {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        <String as sqlx::Type<sqlx::Postgres>>::type_info()
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Postgres> for RecommendationReason {
+    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+        let s = <String as sqlx::Decode<sqlx::Postgres>>::decode(value)?;
+        Ok(match s.as_str() {
+            "CollaborativeFiltering" => RecommendationReason::CollaborativeFiltering,
+            "ContentBased" => RecommendationReason::ContentBased,
+            "Personalized" => RecommendationReason::Personalized,
+            "Popular" => RecommendationReason::Popular,
+            "Trending" => RecommendationReason::Trending,
+            other => {
+                tracing::warn!("unrecognized recommendation reason from DB: {other}");
+                RecommendationReason::Hybrid
+            }
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RecommendationQuery {
+    pub buyer_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub product_id: Option<Uuid>,
+    pub limit: Option<i32>,
+    pub offset: Option<i32>,
+    pub algorithm: Option<RecommendationAlgorithm>,
+    pub exclude_seen: Option<bool>,
+}
+
+/// Internal row shape used inside the service layer, populated either
+/// directly from SQL (via sqlx::query_as) or built in-memory by the
+/// hybrid ensemble merge — hence `reasons` is optional/default.
+#[derive(Debug, Clone, FromRow)]
+pub struct RecommendationItem {
+    pub product_id: Uuid,
+    pub category_id: Option<Uuid>,
+    pub score: f64,
+    #[sqlx(default)]
+    pub reason: Option<String>,
+    #[sqlx(default)]
+    pub metadata: Option<serde_json::Value>,
+    #[sqlx(default)]
+    pub reasons: Vec<String>,
+}
+
+/// Public-facing row, returned directly by sqlx::query_as in the
+/// trending/similar-products handlers.
+#[derive(Debug, Serialize, FromRow)]
+pub struct RecommendedItem {
+    pub product_id: Uuid,
+    pub category_id: Uuid,
+    pub score: f64,
+    pub reason: RecommendationReason,
+    pub metadata: serde_json::Value,
+    pub rank: i32,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginationInfo {
+    pub limit: i32,
+    pub offset: i32,
+    pub total: i64,
+    pub pages: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecommendationMetadata {
+    pub computation_time_ms: i64,
+    pub cache_hit: bool,
+    pub alternative_count: i32,
+    pub algorithm_version: String,
+    pub model_metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecommendationsResponse {
+    pub algorithm_version: String,
+    pub algorithm: RecommendationAlgorithm,
+    pub items: Vec<RecommendedItem>,
+    pub pagination: PaginationInfo,
+    pub metadata: RecommendationMetadata,
+}
+```
+
+```rust
+// errors.rs
+use actix_web::{HttpResponse, ResponseError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RecommendationError {
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+    #[error("validation error: {0}")]
+    Validation(String),
+    #[error("database error: {0}")]
+    Database(String),
+    #[error("external service error: {0}")]
+    ExternalService(String),
+    #[error("error: {0}")]
+    General(String),
+}
+
+impl ResponseError for RecommendationError {
+    fn error_response(&self) -> HttpResponse {
+        match self {
+            RecommendationError::Unauthorized(msg) => HttpResponse::Unauthorized().json(serde_json::json!({ "error": msg })),
+            RecommendationError::Validation(msg) => HttpResponse::BadRequest().json(serde_json::json!({ "error": msg })),
+            RecommendationError::Database(msg) => {
+                tracing::error!("database error: {msg}");
+                HttpResponse::InternalServerError().json(serde_json::json!({ "error": "internal error" }))
+            }
+            RecommendationError::ExternalService(msg) => {
+                tracing::error!("external service error: {msg}");
+                HttpResponse::BadGateway().json(serde_json::json!({ "error": "upstream service error" }))
+            }
+            RecommendationError::General(msg) => {
+                tracing::error!("recommendation error: {msg}");
+                HttpResponse::InternalServerError().json(serde_json::json!({ "error": "internal error" }))
+            }
+        }
+    }
+}
+```
+
+Now the fixed reports file:
+
+```rust
+use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder};
+use chrono::{DateTime, Utc};
+use platform::tenant::TenantContext;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tracing::error;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateReportRequest {
+    pub name: String,
+    pub description: Option<String>,
+    pub report_type: String,
+    pub configuration: serde_json::Value,
+    pub schedule: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReportResponse {
+    pub id: Uuid,
+    pub name: String,
+    pub report_type: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TaskResponse {
+    pub task_id: Uuid,
+    pub status: String,
+}
+
+// Allowed report types, checked explicitly instead of trusting client input
+// verbatim — this string likely drives which generator code path runs
+// downstream, so an unrecognized value should fail here, not there.
+const ALLOWED_REPORT_TYPES: &[&str] = &["sales", "inventory", "customer", "financial", "custom"];
+
+#[utoipa::path(
+    post,
+    path = "/reports",
+    request_body = CreateReportRequest,
+    responses(
+        (status = 201, description = "Report created", body = ReportResponse),
+        (status = 400, description = "Bad request"),
+        (status = 401, description = "Unauthorized"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn create_report(
+    pool: web::Data<PgPool>,
+    req_body: web::Json<CreateReportRequest>,
+    req: HttpRequest,
+) -> Result<impl Responder, actix_web::Error> {
+    // Never fabricate a tenant on missing context — that's an auth bypass,
+    // not a fallback. Reject the request instead.
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .map(|c| c.tenant_id)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("Missing tenant context"))?;
+
+    if req_body.name.trim().is_empty() {
+        return Err(actix_web::error::ErrorBadRequest("name cannot be empty"));
+    }
+    if !ALLOWED_REPORT_TYPES.contains(&req_body.report_type.as_str()) {
+        return Err(actix_web::error::ErrorBadRequest(format!(
+            "invalid report_type; expected one of {:?}",
+            ALLOWED_REPORT_TYPES
+        )));
+    }
+    if let Some(schedule) = &req_body.schedule {
+        if cron::Schedule::from_str(schedule).is_err() {
+            // Using the `cron` crate here as an example validator — swap for
+            // whatever your scheduler actually parses. The point is: don't
+            // let an unparseable cron string reach the scheduler at all.
+            return Err(actix_web::error::ErrorBadRequest("invalid cron schedule expression"));
+        }
+    }
+
+    let report_id = Uuid::new_v4();
+    let query = r#"
+        INSERT INTO saved_reports (id, tenant_id, name, description, report_type, configuration, schedule)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, name, report_type, created_at
+    "#;
+
+    let row = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>)>(query)
+        .bind(report_id)
+        .bind(tenant_id)
+        .bind(&req_body.name)
+        .bind(&req_body.description)
+        .bind(&req_body.report_type)
+        .bind(&req_body.configuration)
+        .bind(&req_body.schedule)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!("failed to create report for tenant {}: {}", tenant_id, e);
+            actix_web::error::ErrorInternalServerError("failed to create report")
+        })?;
+
+    Ok(HttpResponse::Created().json(ReportResponse {
+        id: row.0,
+        name: row.1,
+        report_type: row.2,
+        status: "created".to_string(),
+        created_at: row.3,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/reports/{report_id}/generate",
+    responses(
+        (status = 202, description = "Report generation queued", body = TaskResponse),
+        (status = 401, description = "Unauthorized"),
+        (status = 404, description = "Report not found"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn generate_report_now(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+    req: HttpRequest,
+) -> Result<impl Responder, actix_web::Error> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .map(|c| c.tenant_id)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("Missing tenant context"))?;
+
+    let report_id = path.into_inner();
+
+    // Verify the report exists AND belongs to this tenant before queuing
+    // work against it — otherwise any authenticated caller could enqueue
+    // generation for a report_id belonging to a different tenant just by
+    // guessing/enumerating UUIDs, since the INSERT below never checked.
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM saved_reports WHERE id = $1 AND tenant_id = $2)",
+    )
+    .bind(report_id)
+    .bind(tenant_id)
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!("failed to look up report {}: {}", report_id, e);
+        actix_web::error::ErrorInternalServerError("internal error")
+    })?;
+
+    if !exists {
+        return Err(actix_web::error::ErrorNotFound("report not found"));
+    }
+
+    let task_id = Uuid::new_v4();
+    let query = r#"
+        INSERT INTO report_generation_tasks (id, tenant_id, report_id, status)
+        VALUES ($1, $2, $3, 'pending')
+        RETURNING id
+    "#;
+
+    sqlx::query_as::<_, (Uuid,)>(query)
+        .bind(task_id)
+        .bind(tenant_id)
+        .bind(report_id)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!("failed to queue report generation for {}: {}", report_id, e);
+            actix_web::error::ErrorInternalServerError("failed to queue report generation")
+        })?;
+
+    Ok(HttpResponse::Accepted().json(TaskResponse {
+        task_id,
+        status: "pending".to_string(),
+    }))
+}
+
+pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/reports")
+            .route("", web::post().to(create_report))
+            .route("/{report_id}/generate", web::post().to(generate_report_now)),
+    );
+}
+```
+
+I invented the `cron` crate call as a placeholder for schedule validation — swap it for whatever actually parses your schedule strings downstream, or drop that block if scheduling isn't wired up yet. The report-type whitelist is also a guess at your actual types; adjust the list to match reality.
+
+For the recommendation file, given its size, here are the concrete fixes rather than repasting every unchanged function — apply these to the file you have:
+
+```rust
+// Fix 1: capture length before moving `items` into the response
+// In BOTH get_trending_recommendations and get_similar_products:
+let total = items.len() as i64;
+Ok(HttpResponse::Ok().json(RecommendationsResponse {
+    algorithm_version: "v4.0_trending".to_string(),
+    algorithm: RecommendationAlgorithm::Trending,
+    items,
+    pagination: PaginationInfo {
+        limit,
+        offset: 0,
+        total, // was `items.len() as i64` — use-after-move
+        pages: 1,
+    },
+    metadata: RecommendationMetadata { /* unchanged */ ..Default::default() },
+}))
+```
+
+```rust
+// Fix 2: get_similar_products needs a real rank, not a hardcoded 1
+// Replace the final SELECT with:
+SELECT
+    sp.product_id,
+    sp.category_id,
+    sp.similarity as score,
+    'ContentBased' as reason,
+    jsonb_build_object(
+        'similarity_score', sp.similarity,
+        'recommendation_type', 'similar_products'
+    ) as metadata,
+    ROW_NUMBER() OVER (ORDER BY sp.similarity DESC) as rank
+FROM similar_products sp
+```
+
+```rust
+// Fix 3: collaborative_filtering — the similar_users CTE's scalar subquery
+// isn't correlated and will throw "more than one row returned by a
+// subquery used as an expression" whenever more than one candidate exists.
+// Also skip the query entirely if the buyer has no feature vector yet.
+async fn collaborative_filtering(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    query: &RecommendationQuery,
+) -> Result<Vec<RecommendationItem>, RecommendationError> {
+    let buyer_id = query.buyer_id.ok_or_else(|| {
+        RecommendationError::Validation("buyer_id required for collaborative filtering".to_string())
+    })?;
+    let limit = query.limit.unwrap_or(20);
+    let offset = query.offset.unwrap_or(0);
+
+    let has_features: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM user_ml_features WHERE tenant_id = $1 AND user_id = $2)",
+    )
+    .bind(tenant_id)
+    .bind(buyer_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    if !has_features {
+        return Ok(Vec::new());
+    }
+
+    let items = sqlx::query_as::<_, RecommendationItem>(
+        r#"
+        WITH target_vec AS (
+            SELECT feature_vector FROM user_ml_features WHERE tenant_id = $1 AND user_id = $2
+        ),
+        similar_users AS (
+            SELECT
+                u2.user_id,
+                (u2.feature_vector <=> (SELECT feature_vector FROM target_vec)) as distance
+            FROM user_ml_features u2
+            WHERE u2.tenant_id = $1 AND u2.user_id != $2
+            ORDER BY distance ASC
+            LIMIT 50
+        ),
+        weighted_products AS (
+            SELECT
+                pi.product_id,
+                p.category_id,
+                SUM((1 - su.distance) * pi.engagement_score) as weighted_score,
+                COUNT(DISTINCT su.user_id) as user_count,
+                AVG(pi.engagement_score) as avg_score
+            FROM similar_users su
+            JOIN product_interactions pi ON pi.user_id = su.user_id
+            JOIN products p ON p.id = pi.product_id AND p.tenant_id = $1
+            WHERE pi.product_id NOT IN (
+                SELECT product_id FROM product_interactions
+                WHERE user_id = $2 AND engagement_score > 0.5
+            )
+            GROUP BY pi.product_id, p.category_id
+        )
+        SELECT
+            wp.product_id,
+            wp.category_id,
+            (wp.weighted_score / NULLIF(wp.user_count, 0)) as score,
+            'CollaborativeFiltering' as reason,
+            jsonb_build_object(
+                'similar_users_count', wp.user_count,
+                'avg_score', wp.avg_score,
+                'recommendation_type', 'collaborative'
+            ) as metadata
+        FROM weighted_products wp
+        WHERE wp.weighted_score > 0
+        ORDER BY score DESC
+        LIMIT $3 OFFSET $4
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(buyer_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    Ok(items)
+}
+```
+
+```rust
+// Fix 4: trending_recommendations — the previous LAG(7)-over-a-7-day-window
+// setup rarely has 7 prior daily buckets to compare against, so growth is
+// almost always NULL and gets filtered out. Compare two clean weekly windows
+// instead.
+async fn trending_recommendations(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    query: &RecommendationQuery,
+) -> Result<Vec<RecommendationItem>, RecommendationError> {
+    let limit = query.limit.unwrap_or(20);
+    let offset = query.offset.unwrap_or(0);
+
+    let items = sqlx::query_as::<_, RecommendationItem>(
+        r#"
+        WITH recent AS (
+            SELECT p.id as product_id, p.category_id, COUNT(*) as recent_count
+            FROM products p
+            JOIN product_interactions pi ON pi.product_id = p.id
+            WHERE p.tenant_id = $1 AND pi.created_at > NOW() - INTERVAL '7 days'
+            GROUP BY p.id, p.category_id
+        ),
+        previous AS (
+            SELECT p.id as product_id, COUNT(*) as previous_count
+            FROM products p
+            JOIN product_interactions pi ON pi.product_id = p.id
+            WHERE p.tenant_id = $1
+                AND pi.created_at > NOW() - INTERVAL '14 days'
+                AND pi.created_at <= NOW() - INTERVAL '7 days'
+            GROUP BY p.id
+        )
+        SELECT
+            r.product_id,
+            r.category_id,
+            (r.recent_count * 0.7 + (r.recent_count - COALESCE(pr.previous_count, 0)) * 0.3) as score,
+            'Trending' as reason,
+            jsonb_build_object(
+                'recent_interactions', r.recent_count,
+                'previous_interactions', COALESCE(pr.previous_count, 0),
+                'growth', r.recent_count - COALESCE(pr.previous_count, 0),
+                'recommendation_type', 'trending'
+            ) as metadata
+        FROM recent r
+        LEFT JOIN previous pr ON pr.product_id = r.product_id
+        WHERE (r.recent_count - COALESCE(pr.previous_count, 0)) > 0
+        ORDER BY score DESC
+        LIMIT $2 OFFSET $3
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))?;
+
+    Ok(items)
+}
+```
+
+```rust
+// Fix 5: hybrid_recommendations was discarding category_id ("will be
+// filled later" — never was) and swallowing per-algorithm errors silently.
+// Track the real category per product and log when a sub-algorithm fails
+// instead of quietly treating it as empty.
+async fn hybrid_recommendations(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    query: &RecommendationQuery,
+) -> Result<Vec<RecommendationItem>, RecommendationError> {
+    let collaborative = self.collaborative_filtering(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("collaborative_filtering failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+    let content = self.content_based(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("content_based failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+    let popularity = self.popularity_recommendations(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("popularity_recommendations failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+    let trending = self.trending_recommendations(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        tracing::warn!("trending_recommendations failed in hybrid ensemble: {e}");
+        Vec::new()
+    });
+
+    let mut ensemble_map: HashMap<Uuid, (f64, Option<Uuid>, Vec<String>)> = HashMap::new();
+    for (weight, items) in [
+        (0.4, collaborative),
+        (0.3, content),
+        (0.2, popularity),
+        (0.1, trending),
+    ] {
+        for item in items {
+            let entry = ensemble_map.entry(item.product_id).or_insert((0.0, None, Vec::new()));
+            entry.0 += item.score * weight;
+            if entry.1.is_none() {
+                entry.1 = item.category_id; // keep the real category, not nil
+            }
+            if let Some(reason) = &item.reason {
+                entry.2.push(reason.clone());
+            }
+        }
+    }
+
+    let mut results: Vec<RecommendationItem> = ensemble_map
+        .into_iter()
+        .map(|(product_id, (score, category_id, reasons))| RecommendationItem {
+            product_id,
+            category_id,
+            score,
+            reason: Some("Hybrid".to_string()),
+            metadata: Some(serde_json::json!({
+                "ensemble_score": score,
+                "reasons": reasons,
+                "recommendation_type": "hybrid"
+            })),
+            reasons,
+        })
+        .collect();
+
+    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+
+    let limit = query.limit.unwrap_or(20) as usize;
+    let offset = query.offset.unwrap_or(0) as usize;
+    Ok(results.into_iter().skip(offset).take(limit).collect())
+}
+```
+
+```rust
+// Fix 6: don't swallow real DB failures as "0 total" — that silently lies
+// about pagination on genuine errors instead of surfacing them.
+async fn get_recommendation_count(
+    &self,
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    _query: &RecommendationQuery,
+) -> Result<i64, RecommendationError> {
+    sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT p.id) FROM products p WHERE p.tenant_id = $1 AND p.deleted_at IS NULL",
+    )
+    .bind(tenant_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| RecommendationError::Database(e.to_string()))
+}
+```
+
+```rust
+// Fix 7: build RecommendationService once at startup, not per-request.
+// Register it as app_data in your main.rs / configure():
+//   let service = RecommendationService::new(pool.clone(), model_endpoint);
+//   App::new().app_data(web::Data::new(service))...
+pub async fn get_personalized_feed(
+    service: web::Data<RecommendationService>,
+    query: web::Query<RecommendationQuery>,
+    req: HttpRequest,
+) -> Result<impl Responder, RecommendationError> {
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .ok_or_else(|| RecommendationError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+    let response = service.get_personalized_feed(tenant_id, &query, &req).await?;
+    Ok(HttpResponse::Ok().json(response))
+}
+```
+
+`get_trending_recommendations` and `get_similar_products` don't need `RecommendationService` or `MLModelService` at all since they hit the pool directly — leave them taking `web::Data<PgPool>` as-is, just with the two fixes above applied.
+
+One thing I did *not* fix: `MLModelService::get_embeddings`/`get_similarity` are fully unused by every algorithm in this file — all of them query `product_ml_features`/`user_ml_features` directly via pgvector instead of calling the ML endpoint at request time. That's either dead code left over from an earlier design, or the plan is to wire it in later. Worth confirming which, since right now it's a client, a cache, and a config value that exist for no reason.
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-09-04T19:53:00+01:00.
+</ADDITIONAL_METADATA>

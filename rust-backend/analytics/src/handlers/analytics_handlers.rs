@@ -1,4 +1,4 @@
-use crate::events::{allowed_group_by, metric_table_map, parse_window_to_interval};
+// metric_table_map, allowed_group_by, parse_window_to_interval are defined below
 use crate::models::AnalyticsRequestBody;
 use actix_web::{web, HttpResponse, Responder};
 use serde_json::{json, Value};
@@ -6,10 +6,8 @@ use sqlx::Postgres;
 use sqlx::Row;
 use sqlx::{postgres::PgPool, QueryBuilder};
 use std::collections::HashMap;
-
 use platform::db_router::DynamicPoolRouter;
 use platform::tenant::TenantContext;
-
 #[utoipa::path(
     get,
     path = "/analytics",
@@ -32,7 +30,6 @@ pub async fn get_analytics(
 ) -> impl Responder {
     AnalyticsRepo::analytics_handler(db_router, tenant, q, None).await
 }
-
 #[utoipa::path(
     post,
     path = "/analytics",
@@ -49,7 +46,6 @@ pub async fn post_analytics(
 ) -> impl Responder {
     AnalyticsRepo::analytics_handler(db_router, tenant, q, Some(body)).await
 }
-
 #[utoipa::path(
     get,
     path = "/health",
@@ -60,13 +56,11 @@ pub async fn post_analytics(
 pub async fn health() -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({"status":"ok","service":"analytics"}))
 }
-
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct AnalyticsRepo {
     pool: PgPool,
 }
-
 impl AnalyticsRepo {
     pub fn new(pool: &PgPool) -> Self {
         Self { pool: pool.clone() }
@@ -87,7 +81,6 @@ impl AnalyticsRepo {
         let mut limit = q.get("limit").and_then(|s| s.parse::<i64>().ok());
         let mut order_by = q.get("order_by").cloned();
         let mut filters: HashMap<String, String> = HashMap::new();
-
         // Copy filters from query params (anything not a reserved param becomes a filter)
         let reserved = [
             "metric",
@@ -102,7 +95,6 @@ impl AnalyticsRepo {
                 filters.insert((&k).to_string(), (&v).to_string());
             }
         }
-
         if let Some(mut b) = body {
             if metric.is_none() {
                 metric = b.metric.take();
@@ -128,34 +120,30 @@ impl AnalyticsRepo {
                 }
             }
         }
-
         // validate metric
         let metric = match metric {
             Some(m) => m,
             None => return HttpResponse::BadRequest().json(json!({"error":"metric is required"})),
         };
-
         let map = metric_table_map();
-        let table = match map.await.get(metric.as_str()) {
+        let map_val = map.await; let table = match map_val.get(metric.as_str()) {
             Some(t) => *t,
             None => return HttpResponse::BadRequest().json(json!({"error":"unknown metric"})),
         };
-
         // Default aggregate_field per metric (if not provided)
         let default_agg = match metric.as_str() {
             "signups" => "signups",
-            "orders" => "orders_created",
+            "orders" => "orders",
             "revenue" => "revenue",
             "product_views" => "views",
             "product_metrics" => "sold_qty",
             "inventory" => "restocked_qty",
             "delivery" => "shipped_count",
-            "payments" => "payments_completed",
-            "notifications" => "sent",
+            "payments" => "payments",
+            "notifications" => "alerts",
             _ => "value",
         };
         let aggregate_field = aggregate_field.unwrap_or_else(|| default_agg.to_string());
-
         // Build SQL using sqlx::QueryBuilder to safely bind values
         // We'll build an inner SELECT (either raw or aggregated).
         let allowed_cols = allowed_group_by(metric.as_str());
@@ -166,7 +154,6 @@ impl AnalyticsRepo {
             .map(|s| s.trim().to_string())
             .filter(|c| !c.is_empty())
             .collect();
-
         // validate group_by columns against whitelist
         for col in &group_by_cols {
             if !allowed_cols.contains(&col.as_str()) {
@@ -174,7 +161,6 @@ impl AnalyticsRepo {
                     .json(json!({"error": format!("group_by column not allowed: {}", col)}));
             }
         }
-
         // window
         let where_time_clause = if let Some(w) = window.as_deref() {
             if let Some(interval) = parse_window_to_interval(w) {
@@ -187,20 +173,16 @@ impl AnalyticsRepo {
             // default window if none given (30 days)
             "day >= NOW() - INTERVAL '30 days'".to_string()
         };
-
         // construct WHERE clause for filters (column = $n) -- only allow simple equality filters on whitelisted columns
         let _qb = QueryBuilder::<Postgres>::new("");
         let mut where_clauses: Vec<String> = Vec::new();
         let mut bind_values: Vec<String> = Vec::new(); // placeholder for debug (we bind properly later)
-
         // include time clause as first
         where_clauses.push(where_time_clause);
-
         // Explicit tenant_id filter for tenant isolation clarity
         let tenant_str = tenant.tenant_id.to_string();
         where_clauses.push(format!("tenant_id = ${}", bind_values.len() + 1));
         bind_values.push(tenant_str.clone());
-
         // allowed filter columns: union of allowed_group_by plus some known columns
         let mut allowed_filters = allowed_cols.to_vec().to_vec(); // allowed group_by
                                                                   // add usual JSONB-derived columns we might want to filter in some metrics
@@ -212,7 +194,6 @@ impl AnalyticsRepo {
             "channel",
             "supplier_id",
         ]);
-
         for (k, v) in filters.iter() {
             // sanitize: only allow letters, digits, underscore in column names
             let key = k.trim();
@@ -224,21 +205,18 @@ impl AnalyticsRepo {
                 return HttpResponse::BadRequest()
                     .json(json!({"error": format!("filter not allowed: {}", key)}));
             }
-
             // Two cases: column already exists as a top-level column (e.g. payment_method), or a JSONB field in "data->>'...'"
             // We'll try both: prefer direct column equals, else JSONB extraction.
             where_clauses.push(format!("{} = ${}", key, bind_values.len() + 1));
             // we will push the value twice; QueryBuilder will bind them in order.
             bind_values.push((&v).to_string());
         }
-
         // final WHERE clause string
         let where_clause = if where_clauses.is_empty() {
             "".to_string()
         } else {
             format!("WHERE {}", where_clauses.join(" AND "))
         };
-
         // Build the inner SELECT
         // If group_by specified -> aggregate mode
         let inner_select = if !group_by_cols.is_empty() {
@@ -267,7 +245,6 @@ impl AnalyticsRepo {
                         .json(json!({"error":"invalid aggregate_field"}));
                 };
             }
-
             format!(
                 "
                     SELECT {group_cols}, SUM({agg})::numeric AS value
@@ -294,13 +271,11 @@ impl AnalyticsRepo {
                 table, where_clause, limit_clause
             )
         };
-
         // Wrap inner_select to return JSON rows easily using Postgres json_agg:
         let final_sql = format!(
             "SELECT COALESCE(json_agg(t), '[]'::json) AS data FROM ( {} ) t",
             inner_select
         );
-
         // Build QueryBuilder and bind the filter values in order
         // We must reconstruct the query but QueryBuilder doesn't allow us to inject final_sql and then bind easily.
         // For simplicity we'll use sqlx::query(&final_sql) and bind sequentially:
@@ -308,7 +283,6 @@ impl AnalyticsRepo {
         for val in bind_values.iter() {
             qx = qx.bind(val);
         }
-
         // Execute
         let pool = match db_router.get_pool(&tenant).await {
             Ok(p) => p,
@@ -328,7 +302,6 @@ impl AnalyticsRepo {
             return HttpResponse::InternalServerError()
                 .json(json!({"error": format!("RLS error: {}", e)}));
         }
-
         match qx.fetch_one(&mut *tx).await {
             Ok(row) => {
                 let _ = tx.commit().await;
@@ -344,3 +317,29 @@ impl AnalyticsRepo {
         }
     }
 }
+
+pub async fn metric_table_map() -> std::collections::HashMap<&'static str, &'static str> {
+    let mut map = std::collections::HashMap::new();
+    map.insert("revenue", "revenue_metrics");
+    map.insert("signups", "user_metrics");
+    map
+}
+
+pub fn allowed_group_by(metric: &str) -> Vec<&'static str> {
+    match metric {
+        "revenue" => vec!["tenant_id", "product_id", "supplier_id"],
+        "signups" => vec!["tenant_id", "user_id", "device_type", "country", "campaign_source"],
+        _ => vec!["tenant_id"],
+    }
+}
+
+pub fn parse_window_to_interval(window: &str) -> Option<&'static str> {
+    match window {
+        "hourly" => Some("1 hour"),
+        "daily" => Some("1 day"),
+        "weekly" => Some("1 week"),
+        "monthly" => Some("1 month"),
+        _ => Some("1 day"),
+    }
+}
+

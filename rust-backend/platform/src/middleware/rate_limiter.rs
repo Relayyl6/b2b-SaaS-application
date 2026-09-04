@@ -2,7 +2,6 @@ use actix_web::dev::{forward_ready, Service, ServiceRequest, ServiceResponse, Tr
 use actix_web::{Error, HttpMessage, HttpResponse};
 use actix_web::body::EitherBody;
 use futures_util::future::LocalBoxFuture;
-use redis::AsyncCommands;
 use std::future::{ready, Ready};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};

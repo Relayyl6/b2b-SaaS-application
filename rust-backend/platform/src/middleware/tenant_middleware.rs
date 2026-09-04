@@ -4,7 +4,6 @@ use actix_web::{web, Error, FromRequest, HttpMessage, HttpRequest, HttpResponse}
 use futures_util::future::LocalBoxFuture;
 use jsonwebtoken::{decode, decode_header, DecodingKey, Validation, jwk::JwkSet};
 use serde::{Deserialize, Serialize};
-use std::env;
 use std::future::{ready, Ready};
 use std::rc::Rc;
 use std::str::FromStr;

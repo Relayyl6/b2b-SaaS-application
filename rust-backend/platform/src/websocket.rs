@@ -1,10 +1,9 @@
 use actix_web::{web, Error, HttpRequest, HttpResponse};
-use actix_ws::{Message, Session};
+use actix_ws::{Message};
 use futures_util::StreamExt;
 use std::time::{Duration, Instant};
 use tokio::time::interval;
 use tracing::{debug, error, warn};
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
