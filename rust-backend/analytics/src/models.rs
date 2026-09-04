@@ -91,7 +91,7 @@ pub struct AnalyticsRequestBody {
 }
 
 impl Event {
-    pub fn new(mut data: AnalyticsEvent) -> Result<Self, String> {
+    pub fn new(data: AnalyticsEvent) -> Result<Self, String> {
         Ok(Self {
             id: Some(uuid::Uuid::new_v4()),
             tenant_id: data.tenant_id,

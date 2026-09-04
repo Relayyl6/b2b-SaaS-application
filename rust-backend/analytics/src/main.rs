@@ -344,7 +344,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
             loop {
                 match crate::worker::redis_consumer::run_redis_consumer(
                     pool.as_ref().clone(),
-                    redis.clone(),
+                    web::Data::from(redis.clone()),
                 )
                 .await
                 {
@@ -372,7 +372,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
         let amqp_url = config.amqp_url.clone();
 
         tokio::spawn(async move {
-            match RabbitPublisher::new_with_url(&amqp_url).await {
+            match RabbitPublisher::new().await {
                 Ok(publisher) => {
                     info!("RabbitPublisher initialized");
                     {
@@ -380,22 +380,13 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
                         s.rabbit = ServiceHealth::Healthy;
                     }
 
-                    match crate::worker::forecasting::run_forecaster(
+                    crate::worker::forecasting::run_forecaster(
                         pool.as_ref().clone(),
                         publisher,
-                    )
-                    .await 
-                    {
-                        Ok(()) => {
-                            info!("Forecaster ran successfully");
-                        }
-                        Err(e) => {
-                            error!("Forecaster error: {}", e);
-                            let mut s = status.write().await;
-                            s.rabbit = ServiceHealth::Degraded;
-                        }
-                    };
-                };
+                    ).await;
+                    
+                    info!("Forecaster ran successfully");
+                }
                 Err(e) => {
                     warn!(
                         "Failed to initialize RabbitPublisher: {}. Forecaster disabled (non-critical)",
@@ -427,38 +418,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
     info!("All background workers spawned");
 }
 
-// ============================================================================
-// HTTP Server Factory
-// ============================================================================
 
-// Return an App directly or configure it inline inside HttpServer::new
-pub fn create_http_server(
-    app_state: web::Data<AppState>,
-) -> impl actix_web::dev::HttpServiceFactory {
-    App::new()
-        .wrap(actix_middleware::NormalizePath::trim())
-        .wrap(actix_middleware::Compress::default())
-        .wrap(TenantAuthMiddleware::with_redis(
-            app_state.redis_client.as_ref().clone(),
-        ))
-        .app_data(app_state.clone())
-        .app_data(web::Data::new(app_state.pool.as_ref().clone()))
-        .app_data(web::Data::new(app_state.ai_service.as_ref().clone()))
-        .app_data(web::Data::new(app_state.recommendation_service.as_ref().clone()))
-        .app_data(web::Data::new(app_state.analytics_repo.as_ref().clone()))
-        .service(
-            SwaggerUi::new("/swagger-ui/{_:.*}")
-                .url("/api-docs/openapi.json", ApiDoc::openapi()),
-        )
-        .configure(routes::configure)
-        .configure(reporting::configure)
-        .configure(recommendations::configure)
-        .configure(generated_routes::configure)
-        .route(
-            "/health",
-            web::get().to(handlers::health_check),
-        )
-}
 
 // ============================================================================
 // Signal Handling (Graceful Shutdown)
@@ -540,11 +500,35 @@ async fn main() -> std::io::Result<()> {
         config.service_port
     );
 
-    let server = HttpServer::new(move || create_http_server(app_state_web.clone()))
-        .bind(format!("0.0.0.0:{}", config.service_port))?
-        .shutdown_timeout(30)
-        .workers(4)
-        .run();
+    let server = HttpServer::new(move || {
+        App::new()
+            .wrap(actix_middleware::NormalizePath::trim())
+            .wrap(actix_middleware::Compress::default())
+            .wrap(TenantAuthMiddleware::with_redis(
+                app_state_web.redis_client.as_ref().clone(),
+            ))
+            .app_data(app_state_web.clone())
+            .app_data(web::Data::new(app_state_web.pool.as_ref().clone()))
+            .app_data(web::Data::new(app_state_web.ai_service.as_ref().clone()))
+            .app_data(web::Data::new(app_state_web.recommendation_service.as_ref().clone()))
+            .app_data(web::Data::new(app_state_web.analytics_repo.as_ref().clone()))
+            .service(
+                SwaggerUi::new("/swagger-ui/{_:.*}")
+                    .url("/api-docs/openapi.json", ApiDoc::openapi()),
+            )
+            .configure(routes::configure)
+            .configure(reporting::configure)
+            .configure(recommendations::configure)
+            .configure(generated_routes::configure)
+            .route(
+                "/health",
+                web::get().to(handlers::health_check),
+            )
+    })
+    .bind(format!("0.0.0.0:{}", config.service_port))?
+    .shutdown_timeout(30)
+    .workers(4)
+    .run();
 
     let server_handle = server.handle();
 

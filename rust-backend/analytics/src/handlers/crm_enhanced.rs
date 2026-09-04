@@ -4,14 +4,13 @@ use platform::tenant::TenantContext;
 use sqlx::{PgPool, Row, Postgres, Transaction};
 use uuid::Uuid;
 use tracing::{info, error};
-use super::missing_models::*;
 use serde_json::json;
 use std::collections::HashMap;
-use super::missing_models::*;
 use platform::errors::AppError;
 use crate::cache::CacheService;
-use crate::models::*;
+
 use reqwest::Client;
+use crate::handlers::missing_models::*;
 
 use platform::streams::StreamPublisher;
 use std::sync::LazyLock;
@@ -897,7 +896,7 @@ pub async fn crm_analyze_csat(
         has_customer = true;
     }
 
-    let (start_date, end_date) = if let Some(range) = &req.date_range {
+    let (start_date, end_date): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = if let Some(range) = &req.date_range {
         query.push_str(&format!(" AND created_at BETWEEN ${} AND ${}", param_count, param_count + 1));
         has_dates = true;
         (Some(range.start_date), Some(range.end_date))
@@ -944,7 +943,7 @@ pub async fn crm_analyze_csat(
     for row in &rows {
         let score: f64 = row.get("score");
         let created_at: DateTime<Utc> = row.get("created_at");
-        let feedback: Option<String> = row.get("feedback");
+        let _feedback: Option<String> = row.get("feedback");
 
         scores.push(score);
 
@@ -1029,7 +1028,7 @@ pub async fn crm_analyze_csat(
 
     let response = CrmAnalyzeCsatResponse {
         id: Uuid::new_v4().to_string(),
-        customer_id: customer_id.map(|id| id.to_string()),
+        customer_id: customer_id.map(|id: Uuid| id.to_string()),
         average_score,
         total_surveys,
         distribution,
@@ -1210,6 +1209,17 @@ pub async fn crm_issue_wallet_credit(
     );
 
     Ok(HttpResponse::Ok().json(response))
+}
+
+#[derive(serde::Serialize, Clone)]
+pub struct WalletCreditIssuedPayload {
+    pub tenant_id: Uuid,
+    pub customer_id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub amount: f64,
+    pub currency: String,
+    pub reason: String,
+    pub timestamp: chrono::DateTime<chrono::Utc>,
 }
 
 pub async fn send_wallet_credit_notification(

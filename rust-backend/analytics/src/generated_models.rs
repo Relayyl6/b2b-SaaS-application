@@ -1448,15 +1448,6 @@ pub struct GrowthLaunchCampaignRequest {
     pub campaign_name: String,
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct GrowthLaunchCampaignResponse {
-    pub id: String,
-    pub status: String,
-}
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct CrmTriggerSyncRequest {
-    pub target_crm: String,
-}
-#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct CrmTriggerSyncResponse {
     pub id: String,
     pub status: String,
@@ -1480,29 +1471,11 @@ pub struct GrowthUpdateAffiliateLedgerResponse {
     pub status: String,
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct CrmAnalyzeCsatRequest {
-    pub feedback_text: String,
-}
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct CrmAnalyzeCsatResponse {
-    pub id: String,
-    pub status: String,
-}
-#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct GrowthScheduleReviewRequest {
     pub delay_days: i32,
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct GrowthScheduleReviewResponse {
-    pub id: String,
-    pub status: String,
-}
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct CrmIssueWalletCreditRequest {
-    pub amount: i32,
-}
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct CrmIssueWalletCreditResponse {
     pub id: String,
     pub status: String,
 }

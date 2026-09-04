@@ -1,3 +1,4 @@
+#![allow(ambiguous_glob_reexports)]
 pub mod crm_enhanced;
 pub use crm_enhanced::*;
 pub mod missing_models;
@@ -18,12 +19,12 @@ use serde_json::json;
 use sqlx::{PgPool, Row, Postgres, QueryBuilder};
 use crate::generated_models::*;
 use std::collections::HashMap;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use uuid::Uuid;
 use apalis::prelude::*;
 use apalis_sql::postgres::PostgresStorage;
 use sha2::{Digest, Sha256};
-use crate::errors::Error;
+use apalis::prelude::Error;
 
 // ============================================================================
 // Constants
@@ -3006,7 +3007,7 @@ pub async fn catalog_semantic_search(
     }
 
     if let Some(filters) = &req.filters {
-        let allowed_keys = ["brand", "color", "size", "material", "condition"];
+        let allowed_keys: [&str; 5] = ["brand", "color", "size", "material", "condition"];
         for (key, value) in filters {
             if allowed_keys.contains(&key.as_str()) {
                 // Safe JSONB path injection (keys are whitelisted above)

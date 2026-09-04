@@ -93,10 +93,10 @@ pub async fn metric_table_map() -> std::collections::HashMap<&'static str, &'sta
     map
 }
 
-pub fn allowed_group_by(metric: &str) -> Vec<&'static str> {
+pub fn allowed_group_by(_metric: &str) -> Vec<&'static str> {
     vec!["tenant_id", "product_id", "supplier_id", "user_id", "device_type", "country", "campaign_source"]
 }
 
-pub fn parse_window_to_interval(window: &str) -> Option<&'static str> {
+pub fn parse_window_to_interval(_window: &str) -> Option<&'static str> {
     Some("1 day")
 }

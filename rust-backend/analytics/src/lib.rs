@@ -14,4 +14,3 @@ pub mod cache;
 pub mod generated_models;
 pub mod generated_routes;
 pub mod events_pipeline;
-pub mod missing_models;

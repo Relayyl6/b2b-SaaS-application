@@ -1,16 +1,13 @@
 use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder};
 use platform::tenant::TenantContext;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, Transaction, Row};
+use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
-use chrono::{DateTime, Utc, Duration};
-use tracing::{info, error, warn};
+use tracing::warn;
 use std::collections::HashMap;
-use rand::prelude::*;
 
 use crate::errors::RecommendationError;
-use crate::models::*;
 use crate::cache::CacheService;
 use sqlx::FromRow;
 
@@ -163,7 +160,7 @@ impl MLModelService {
         
         if let Some(cached) = self.cache.get(&cache_key).await {
             return serde_json::from_str(&cached)
-                .map_err(|e| RecommendationError::Internal(format!("Cache deserialization: {}", e)));
+                .map_err(|e| RecommendationError::General(format!("Cache deserialization: {}", e)));
         }
 
         let request = serde_json::json!({
@@ -203,7 +200,7 @@ impl MLModelService {
         
         if let Some(cached) = self.cache.get(&cache_key).await {
             return serde_json::from_str(&cached)
-                .map_err(|e| RecommendationError::Internal(format!("Cache deserialization: {}", e)));
+                .map_err(|e| RecommendationError::General(format!("Cache deserialization: {}", e)));
         }
 
         let request = serde_json::json!({
@@ -460,15 +457,45 @@ impl RecommendationService {
         Ok(results.into_iter().skip(offset).take(limit).collect())
     }
 
-    // Stubs for other algorithms (implement as needed)
     async fn content_based(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
         query: &RecommendationQuery,
     ) -> Result<Vec<RecommendationItem>, RecommendationError> {
-        // Implementation details
-        Ok(Vec::new())
+        let product_id = query.product_id.ok_or_else(|| {
+            RecommendationError::Validation("product_id required for content based filtering".to_string())
+        })?;
+        let limit = query.limit.unwrap_or(20);
+        let offset = query.offset.unwrap_or(0);
+        
+        let items = sqlx::query_as::<_, RecommendationItem>(
+            r#"
+            WITH target_vec AS (
+                SELECT feature_vector FROM product_ml_features WHERE tenant_id = $1 AND product_id = $2
+            )
+            SELECT 
+                p.product_id,
+                pr.category_id,
+                (1 - (p.feature_vector <=> (SELECT feature_vector FROM target_vec)))::float8 as score,
+                'ContentBased' as reason,
+                jsonb_build_object('recommendation_type', 'content_based') as metadata
+            FROM product_ml_features p
+            JOIN products pr ON p.product_id = pr.id
+            WHERE p.tenant_id = $1 AND p.product_id != $2
+            ORDER BY score DESC
+            LIMIT $3 OFFSET $4
+            "#
+        )
+        .bind(tenant_id)
+        .bind(product_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
+        
+        Ok(items)
     }
 
     async fn popularity_recommendations(
@@ -477,8 +504,33 @@ impl RecommendationService {
         tenant_id: Uuid,
         query: &RecommendationQuery,
     ) -> Result<Vec<RecommendationItem>, RecommendationError> {
-        // Implementation details
-        Ok(Vec::new())
+        let limit = query.limit.unwrap_or(20);
+        let offset = query.offset.unwrap_or(0);
+        
+        let items = sqlx::query_as::<_, RecommendationItem>(
+            r#"
+            SELECT 
+                p.id as product_id,
+                p.category_id,
+                COALESCE(SUM(pi.engagement_score), 0)::float8 as score,
+                'Popularity' as reason,
+                jsonb_build_object('recommendation_type', 'popularity') as metadata
+            FROM products p
+            LEFT JOIN product_interactions pi ON p.id = pi.product_id
+            WHERE p.tenant_id = $1
+            GROUP BY p.id, p.category_id
+            ORDER BY score DESC
+            LIMIT $2 OFFSET $3
+            "#
+        )
+        .bind(tenant_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
+        
+        Ok(items)
     }
 
     // Fix 6: get_recommendation_count with proper error handling
@@ -501,7 +553,7 @@ impl RecommendationService {
         &self,
         tenant_id: Uuid,
         query: &RecommendationQuery,
-        req: &HttpRequest,
+        _req: &HttpRequest,
     ) -> Result<RecommendationsResponse, RecommendationError> {
         let mut tx = self.pool.begin().await
             .map_err(|e| RecommendationError::Database(e.to_string()))?;
