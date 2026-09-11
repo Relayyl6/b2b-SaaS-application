@@ -96,12 +96,18 @@ pub async fn sign_up_user(
         }
     }
 
-    match repo.sign_up(&payload, tenant_id, role).await {
+    let mut tx = match repo.pool.begin().await {
+        Ok(t) => t,
+        Err(_) => return HttpResponse::InternalServerError().finish(),
+    };
+
+    match repo.sign_up(&mut tx, &payload, tenant_id, role).await {
         Ok((user, (access_token, refresh_token))) => {
             #[derive(serde::Serialize)]
             struct UserCreatedEvent {
                 tenant_id: Uuid,
                 user_id: String,
+                full_name: String,
                 email: String,
                 role: String,
                 verify_token: String,
@@ -114,17 +120,33 @@ pub async fn sign_up_user(
                 let _: Result<(), _> = redis::cmd("SETEX").arg(&redis_key).arg(86400 * 3).arg(&user.email).query_async(&mut conn).await;
             }
 
-            redis_pub.publish_async(
-                "user.created",
-                UserCreatedEvent {
-                    tenant_id: user.tenant_id,
-                    user_id: user.id.to_string(),
-                    email: user.email.clone(),
-                    role: format!("{:?}", user.role),
-                    verify_token,
-                    timestamp: chrono::Utc::now(),
-                },
-            );
+            let event_val = serde_json::to_value(UserCreatedEvent {
+                tenant_id: user.tenant_id,
+                user_id: user.id.to_string(),
+                full_name: user.full_name.clone(),
+                email: user.email.clone(),
+                role: format!("{:?}", user.role),
+                verify_token,
+                timestamp: chrono::Utc::now(),
+            }).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "user.created", event_val).await;
+
+            // If the user has a customer-facing role, also emit customer.created
+            // so Analytics can hydrate the customers read-model.
+            if user.role == crate::models::UserRole::User {
+                let event_val = serde_json::json!({
+                    "id": user.id,
+                    "tenant_id": user.tenant_id,
+                    "name": user.full_name,
+                    "email": user.email,
+                    "credit_limit": 0,
+                    "total_spent": 0,
+                });
+                let _ = platform::streams::insert_outbox_event(&mut tx, "customer.created", event_val).await;
+            }
+
+            let _ = tx.commit().await;
+
 
             HttpResponse::Created().json(serde_json::json!({
                 "message": "user successfully signed up",

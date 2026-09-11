@@ -13,7 +13,7 @@ impl TenantRepo {
 
     pub async fn create_tenant(
         &self,
-        pool: &PgPool,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         name: &str,
         slug: &str,
         config: TenantConfig,
@@ -36,7 +36,7 @@ impl TenantRepo {
         .bind(Vec::<String>::new())
         .bind(&config_json)
         .bind(1000)
-        .fetch_one(pool)
+        .fetch_one(&mut **tx)
         .await?;
 
         Ok(row)
@@ -85,7 +85,7 @@ impl TenantRepo {
 
     pub async fn update_tenant(
         &self,
-        pool: &PgPool,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         tenant_id: &Uuid,
         name: Option<String>,
         slug: Option<String>,
@@ -109,7 +109,7 @@ impl TenantRepo {
         .bind(slug)
         .bind(&config_json)
         .bind(tenant_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut **tx)
         .await?;
 
         Ok(row)
@@ -117,7 +117,7 @@ impl TenantRepo {
 
     pub async fn soft_delete_tenant(
         &self,
-        pool: &PgPool,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         tenant_id: &Uuid,
     ) -> Result<PgQueryResult, sqlx::Error> {
         let result = sqlx::query(
@@ -128,7 +128,7 @@ impl TenantRepo {
             "#
         )
         .bind(tenant_id)
-        .execute(pool)
+        .execute(&mut **tx)
         .await?;
 
         Ok(result)

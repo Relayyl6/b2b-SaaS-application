@@ -915,6 +915,61 @@ pub async fn sign_cloudinary_upload(
 
 
 
+
+#[derive(serde::Deserialize, serde::Serialize, Debug)]
+pub struct CreateCategoryRequest {
+    pub name: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Debug)]
+pub struct UpdateCategoryRequest {
+    pub name: String,
+}
+
+pub async fn create_category(
+    tenant: web::ReqData<TenantContext>,
+    redis_pub: web::Data<RedisPublisher>,
+    req: web::Json<CreateCategoryRequest>,
+) -> impl Responder {
+    let category_id = Uuid::new_v4();
+    // Publish the event so Analytics can sync it into the categories read-model
+    redis_pub.publish_async(
+        "category.created",
+        serde_json::json!({
+            "id": category_id,
+            "tenant_id": tenant.tenant_id,
+            "name": req.name,
+        }),
+    );
+    HttpResponse::Created().json(serde_json::json!({
+        "id": category_id,
+        "name": req.name,
+    }))
+}
+
+pub async fn update_category(
+    tenant: web::ReqData<TenantContext>,
+    path: web::Path<Uuid>,
+    redis_pub: web::Data<RedisPublisher>,
+    req: web::Json<UpdateCategoryRequest>,
+) -> impl Responder {
+    let category_id = path.into_inner();
+    // Publish the event so Analytics can sync it into the categories read-model
+    redis_pub.publish_async(
+        "category.updated",
+        serde_json::json!({
+            "id": category_id,
+            "tenant_id": tenant.tenant_id,
+            "name": req.name,
+        }),
+    );
+    HttpResponse::Ok().json(serde_json::json!({
+        "id": category_id,
+        "name": req.name,
+    }))
+}
+
+
 pub async fn health() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().json(serde_json::json!({"status": "healthy"}))
 }

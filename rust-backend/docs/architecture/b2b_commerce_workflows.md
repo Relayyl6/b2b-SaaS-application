@@ -2,7 +2,7 @@
 
 --- 
 
-**1. RFQ (Request for Quotation) Lifecycle Engine with State Machine**
+<!-- **1. RFQ (Request for Quotation) Lifecycle Engine with State Machine**
 
 **The Problem It Solves:**
 B2B buyers frequently need to request custom pricing for high-volume orders. Manual RFQs take 3-5 days via email, causing a 40% drop-off rate. This automates the RFQ-to-Quote cycle, reducing turnaround to hours.
@@ -43,7 +43,7 @@ B2B buyers frequently need to request custom pricing for high-volume orders. Man
   ```
 
 **Why This Feature Creates Competitive Moat:**
-Unlike Shopify B2B which treats quotes as draft orders, this handles multi-round negotiation natively, retaining enterprise buyers who require custom SLAs.
+Unlike Shopify B2B which treats quotes as draft orders, this handles multi-round negotiation natively, retaining enterprise buyers who require custom SLAs. -->
 
 --- 
 

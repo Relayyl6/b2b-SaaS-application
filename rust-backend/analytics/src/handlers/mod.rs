@@ -1,10 +1,20 @@
 #![allow(ambiguous_glob_reexports)]
+pub mod support_handlers;
+pub use support_handlers::*;
 pub mod crm_enhanced;
 pub use crm_enhanced::*;
 pub mod missing_models;
+pub mod ai_handlers;
+pub use ai_handlers::*;
 pub use missing_models::*;
 pub mod analytics_handlers;
 pub use analytics_handlers::*;
+pub mod lead_scoring;
+pub use lead_scoring::{score_lead, nightly_lead_scoring_worker, run_lead_scoring_migrations};
+pub mod rfq_handlers;
+pub use rfq_handlers::*;
+pub mod procurement_handlers;
+pub use procurement_handlers::*;
  
 use chrono::Datelike;
 use crate::cache::CacheService;
@@ -18,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgPool, Row, Postgres, QueryBuilder};
 use crate::generated_models::*;
+use crate::models::*;
 use std::collections::HashMap;
 use tracing::{error, info};
 use uuid::Uuid;
@@ -39,6 +50,7 @@ const CACHE_TTL_SECONDS: u64 = 3600;
 // Shared Services — construct ONCE at startup, inject via web::Data<AIService>
 // ============================================================================
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct AIService {
     cache: CacheService,
     client: Client,
@@ -126,6 +138,16 @@ impl AIService {
     }
 }
 
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/search/semantic",
+    request_body = AiSemanticSearchRequest,
+    responses(
+        (status = 200, description = "Semantic search results", body = AiSemanticSearchResponse),
+        (status = 500, description = "Internal server error")
+    )
+)]
 pub async fn ai_semantic_search(
     req: web::Json<AiSemanticSearchRequest>,
     db: web::Data<PgPool>,
@@ -301,6 +323,16 @@ pub async fn ai_semantic_search(
     Ok(HttpResponse::Ok().json(response))
 }
 
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/pricing/dynamic",
+    request_body = AiGetDynamicPriceRequest,
+    responses(
+        (status = 200, description = "Dynamic price result", body = AiGetDynamicPriceResponse),
+        (status = 500, description = "Internal server error")
+    )
+)]
 pub async fn ai_get_dynamic_price(
     req: web::Json<AiGetDynamicPriceRequest>,
     db: web::Data<PgPool>,
@@ -555,6 +587,16 @@ pub async fn ai_get_dynamic_price(
     Ok(HttpResponse::Ok().json(response))
 }
 
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/inventory/forecast",
+    request_body = AiGetInventoryForecastRequest,
+    responses(
+        (status = 200, description = "Inventory forecast", body = AiGetInventoryForecastResponse),
+        (status = 500, description = "Internal server error")
+    )
+)]
 pub async fn ai_get_inventory_forecast(
     req: web::Json<AiGetInventoryForecastRequest>,
     db: web::Data<PgPool>,
@@ -760,6 +802,14 @@ pub async fn ai_get_inventory_forecast(
     Ok(HttpResponse::Ok().json(response))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/fraud/evaluate",
+    request_body = AiEvaluateFraudRiskRequest,
+    responses(
+        (status = 200, description = "Fraud risk evaluated", body = AiEvaluateFraudRiskResponse)
+    )
+)]
 pub async fn ai_evaluate_fraud_risk(
     req: web::Json<AiEvaluateFraudRiskRequest>,
     db: web::Data<PgPool>,
@@ -1041,6 +1091,14 @@ pub async fn ai_evaluate_fraud_risk(
     Ok(HttpResponse::Ok().json(response))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/demand/forecast",
+    request_body = AiGetDemandForecastRequest,
+    responses(
+        (status = 200, description = "Demand forecast generated", body = AiGetDemandForecastResponse)
+    )
+)]
 pub async fn ai_get_demand_forecast(
     req: web::Json<AiGetDemandForecastRequest>,
     db: web::Data<PgPool>,
@@ -1278,6 +1336,14 @@ pub async fn ai_get_demand_forecast(
 
     Ok(HttpResponse::Ok().json(response))
 }
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/churn/risk",
+    request_body = AiGetChurnRiskRequest,
+    responses(
+        (status = 200, description = "Churn risk evaluated", body = AiGetChurnRiskResponse)
+    )
+)]
 pub async fn ai_get_churn_risk(
     req: web::Json<AiGetChurnRiskRequest>,
     db: web::Data<PgPool>,
@@ -1561,6 +1627,14 @@ struct CvQualityResponse {
 
 fn default_score() -> f64 { 0.5 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/image/score",
+    request_body = AiScoreImageQualityRequest,
+    responses(
+        (status = 200, description = "Image quality scored", body = AiScoreImageQualityResponse)
+    )
+)]
 pub async fn ai_score_image_quality(
     req: web::Json<AiScoreImageQualityRequest>,
     db: web::Data<PgPool>,
@@ -1763,6 +1837,13 @@ pub async fn ai_score_image_quality(
     Ok(HttpResponse::Ok().json(response))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/ai/recommendations",
+    responses(
+        (status = 200, description = "Recommendations retrieved", body = AiGetRecommendationsResponse)
+    )
+)]
 pub async fn ai_get_recommendations(
     req: web::Json<AiGetRecommendationsRequest>,
     db: web::Data<PgPool>,
@@ -1985,6 +2066,14 @@ pub async fn ai_get_recommendations(
     Ok(HttpResponse::Ok().json(response))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/crm/lead/score",
+    request_body = CrmCalculateLeadScoreRequest,
+    responses(
+        (status = 200, description = "Lead scored", body = CrmLeadScoreResponse)
+    )
+)]
 pub async fn crm_score_lead(
     req: web::Json<CrmScoreLeadRequest>,
     db: web::Data<PgPool>,
@@ -2260,6 +2349,14 @@ pub async fn crm_score_lead(
     Ok(HttpResponse::Ok().json(response))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/crm/cart/recovery",
+    request_body = CrmTriggerCartRecoveryRequest,
+    responses(
+        (status = 200, description = "Cart recovery triggered", body = CrmTriggerCartRecoveryResponse)
+    )
+)]
 pub async fn crm_trigger_cart_recovery(
     req: web::Json<CrmTriggerCartRecoveryRequest>,
     db: web::Data<PgPool>,
@@ -2468,6 +2565,14 @@ pub async fn process_cart_recovery_worker(
 }
 
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/crm/churn/predict",
+    request_body = CrmPredictChurnRequest,
+    responses(
+        (status = 200, description = "Churn predicted", body = CrmPredictChurnResponse)
+    )
+)]
 pub async fn crm_predict_churn(
     req: web::Json<CrmPredictChurnRequest>,
     db: web::Data<PgPool>,
@@ -2672,6 +2777,13 @@ static DEFAULT_CATEGORIES: &[&str] = &[
     "tools", "machinery", "chemical", "agriculture"
 ];
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/catalog/image/tag",
+    responses(
+        (status = 200, description = "Image tagged", body = CvServiceResponse)
+    )
+)]
 pub async fn catalog_auto_tag_image(
     req: web::Json<CatalogAutoTagImageRequest>,
     db: web::Data<PgPool>,
@@ -2897,6 +3009,14 @@ pub async fn catalog_auto_tag_image(
 // 2. Catalog Semantic Search - Enhanced
 // ============================================================================
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/catalog/search/semantic",
+    request_body = AiSemanticSearchRequest,
+    responses(
+        (status = 200, description = "Semantic search completed", body = CatalogSearchResultEnhanced)
+    )
+)]
 pub async fn catalog_semantic_search(
     req: web::Json<CatalogSemanticSearchRequest>,
     db: web::Data<PgPool>,
@@ -3009,7 +3129,8 @@ pub async fn catalog_semantic_search(
     if let Some(filters) = &req.filters {
         let allowed_keys: [&str; 5] = ["brand", "color", "size", "material", "condition"];
         for (key, value) in filters {
-            if allowed_keys.contains(&key.as_str()) {
+            let key_str = key.as_str();
+            if allowed_keys.iter().any(|&k| k == key_str) {
                 // Safe JSONB path injection (keys are whitelisted above)
                 query_builder.push(format!(" AND p.metadata->>'{}' ILIKE ", key));
                 query_builder.push_bind(format!("%{}%", value));
@@ -3099,6 +3220,14 @@ pub async fn catalog_semantic_search(
 // 3. Catalog Get Cross-Sells - Enhanced
 // ============================================================================
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/catalog/cross-sells",
+    request_body = CatalogGetCrossSellsRequest,
+    responses(
+        (status = 200, description = "Cross-sells retrieved", body = Vec<CrossSellItem>)
+    )
+)]
 pub async fn catalog_get_cross_sells(
     req: web::Json<CatalogGetCrossSellsRequest>,
     db: web::Data<PgPool>,
@@ -3308,6 +3437,14 @@ pub async fn catalog_get_cross_sells(
 // 4. CRM Calculate Lead Score - Enhanced
 // ============================================================================
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/crm/lead/calculate",
+    request_body = CrmCalculateLeadScoreRequest,
+    responses(
+        (status = 200, description = "Lead score calculated", body = CrmLeadScoreResponse)
+    )
+)]
 pub async fn crm_calculate_lead_score(
     req: web::Json<CrmCalculateLeadScoreRequest>,
     db: web::Data<PgPool>,
@@ -3550,6 +3687,13 @@ pub async fn crm_calculate_lead_score(
 // 5. CRM Setup Contract Alert - Enhanced
 // ============================================================================
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/crm/contract/alert",
+    responses(
+        (status = 200, description = "Contract alert setup", body = CrmSetupContractAlertResponse)
+    )
+)]
 pub async fn crm_setup_contract_alert(
     req: web::Json<CrmSetupContractAlertRequest>,
     db: web::Data<PgPool>,
@@ -3710,6 +3854,14 @@ pub async fn crm_setup_contract_alert(
 // 7. Catalog Configure Partitioning - Enhanced
 // ============================================================================
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/catalog/partitioning/configure",
+    request_body = CatalogConfigurePartitioningRequest,
+    responses(
+        (status = 200, description = "Partitioning configured", body = CatalogConfigurePartitioningResponse)
+    )
+)]
 pub async fn catalog_configure_partitioning(
     req: web::Json<CatalogConfigurePartitioningRequest>,
     db: web::Data<PgPool>,
@@ -3937,6 +4089,14 @@ async fn process_partitioning_job(
 // 8. Orders Get History - Enhanced
 // ============================================================================
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/catalog/index/personalized",
+    request_body = CatalogBuildPersonalizedIndexRequest,
+    responses(
+        (status = 200, description = "Personalized index built", body = CatalogBuildPersonalizedIndexResponse)
+    )
+)]
 pub async fn catalog_build_personalized_index(
     req: web::Json<CatalogBuildPersonalizedIndexRequest>,
     db: web::Data<PgPool>,
@@ -4120,3 +4280,5 @@ pub async fn catalog_build_personalized_index(
 pub async fn orders_get_history() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().finish()
 }
+
+

@@ -130,6 +130,7 @@ pub async fn create_inventory(
             };
 
             redis_pub.publish_async("inventory.created", event.clone());
+            redis_pub.publish_async("inventory.updated", event.clone());
             if event.low_stock {
                 redis_pub.publish_async("inventory.lowstock", event);
             }

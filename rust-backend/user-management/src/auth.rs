@@ -88,11 +88,15 @@ pub fn create_jwt_with_tenant(
     Ok((access_token, refresh_token))
 }
 
-pub async fn user_exists(pool: &PgPool, email: &str, tenant_id: Uuid) -> Result<bool, sqlx::Error> {
+pub async fn user_exists(
+    exec: impl sqlx::Executor<'_, Database = sqlx::Postgres>, 
+    email: &str, 
+    tenant_id: Uuid
+) -> Result<bool, sqlx::Error> {
     let row = sqlx::query_scalar::<_, i64>("SELECT 1 FROM users WHERE email = $1 AND tenant_id = $2")
         .bind(email)
         .bind(tenant_id)
-        .fetch_optional(pool)
+        .fetch_optional(exec)
         .await?;
 
     Ok(row.is_some())

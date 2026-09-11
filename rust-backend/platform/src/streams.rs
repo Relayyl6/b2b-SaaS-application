@@ -148,6 +148,80 @@ impl StreamPublisher {
     }
 }
 
+pub async fn insert_outbox_event(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    event_type: &str,
+    payload: serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO outbox (id, event_type, payload, published, created_at) VALUES ($1, $2, $3, false, NOW())",
+    )
+    .bind(id)
+    .bind(event_type)
+    .bind(&payload)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub fn start_outbox_worker(
+    pool: sqlx::PgPool,
+    publisher: StreamPublisher,
+) {
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = process_outbox_batch(&pool, &publisher).await {
+                tracing::error!("Outbox worker error: {}", e);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    });
+}
+
+async fn process_outbox_batch(
+    pool: &sqlx::PgPool,
+    publisher: &StreamPublisher,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut tx = pool.begin().await?;
+    
+    // Select batch of unpublished events, locking them
+    let events = sqlx::query(
+        "SELECT id, event_type, payload FROM outbox WHERE published = false ORDER BY created_at ASC LIMIT 50 FOR UPDATE SKIP LOCKED"
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+
+    if events.is_empty() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+
+    for row in &events {
+        use sqlx::Row;
+        let id: Uuid = row.try_get("id")?;
+        let event_type: String = row.try_get("event_type")?;
+        let payload: serde_json::Value = row.try_get("payload")?;
+
+        match publisher.publish(&event_type, &payload).await {
+            Ok(_) => {
+                // Delete once successfully published
+                sqlx::query("DELETE FROM outbox WHERE id = $1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            Err(e) => {
+                tracing::error!("Failed to publish outbox event {}: {}", id, e);
+                // Keep it in the table to be retried
+            }
+        }
+    }
+    
+    tx.commit().await?;
+    Ok(())
+}
+
 pub fn stream_for_event(event_type: &str) -> &'static str {
     match event_type.split('.').next().unwrap_or("platform") {
         "product" => "stream:products",

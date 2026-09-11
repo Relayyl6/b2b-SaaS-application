@@ -47,7 +47,7 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 dotenvy = "0.15"
 
 # Redis (unified on latest version used in workspace)
-redis = { version = "0.25", features = ["aio", "tokio-comp"] }
+redis = { version = "0.25", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
 
 # Message queue (RabbitMQ)
 lapin = { version = "3.7.1", default-features = false, features = ["native-tls"] }
@@ -100,3 +100,5 @@ lto = "thin"
 codegen-units = 1
 opt-level = 3
 strip = "symbols"
+
+

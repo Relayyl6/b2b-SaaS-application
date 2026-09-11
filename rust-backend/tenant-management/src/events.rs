@@ -5,109 +5,72 @@ use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use tracing::{info, error};
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct TenantManagementEvent {
-    pub event_id: Uuid,
-    pub event_type: String,
-    pub aggregate_id: Uuid,
-    pub payload: Value,
-    pub timestamp: DateTime<Utc>,
-}
-
-impl TenantManagementEvent {
-    pub fn new(event_type: &str, aggregate_id: Uuid, payload: Value) -> Self {
-        Self {
-            event_id: Uuid::new_v4(),
-            event_type: event_type.to_string(),
-            aggregate_id,
-            payload,
-            timestamp: Utc::now(),
-        }
-    }
-}
-
-pub type EventHandler = Box<dyn Fn(Value) -> Result<(), String> + Send + Sync>;
-
-pub struct EventBus {
-    subscribers: Arc<tokio::sync::RwLock<Vec<(String, EventHandler)>>>,
-    publisher: EventPublisher,
-}
-
-impl EventBus {
-    pub fn new(stream_publisher: Option<platform::streams::StreamPublisher>) -> Self {
-        Self {
-            subscribers: Arc::new(tokio::sync::RwLock::new(Vec::new())),
-            publisher: EventPublisher::new(stream_publisher),
-        }
-    }
-
-    pub async fn subscribe(&self, event_type: &str, handler: EventHandler) {
-        let mut subscribers = self.subscribers.write().await;
-        subscribers.push((event_type.to_string(), handler));
-    }
-
-    pub async fn publish(&self, event_name: &str, payload: Value) -> Result<(), String> {
-        // Publish to external bus
-        self.publisher.publish(event_name, payload.clone()).await?;
-
-        // Notify internal subscribers
-        let subscribers = self.subscribers.read().await;
-        for (event_type, handler) in subscribers.iter() {
-            if event_type == event_name || event_type == "*" {
-                if let Err(e) = handler(payload.clone()) {
-                    error!("Event handler failed for {}: {}", event_name, e);
-                }
-            }
-        }
-
-        Ok(())
-    }
-}
-
-pub struct EventPublisher {
-    stream_publisher: Option<platform::streams::StreamPublisher>,
-}
-
-impl EventPublisher {
-    pub fn new(stream_publisher: Option<platform::streams::StreamPublisher>) -> Self {
-        Self { stream_publisher }
-    }
-
-    pub async fn publish(&self, event_name: &str, payload: Value) -> Result<(), String> {
-        if let Some(publisher) = &self.stream_publisher {
-            publisher.publish(event_name, &payload).await.map_err(|e| e.to_string())?;
-            info!("Event published to Redis Streams: {}", event_name);
-        } else {
-            info!("Event published (noop): {}", event_name);
-        }
-        Ok(())
-    }
-}
+// Events logic is now routed through the legacy wrappers which use `platform::streams::StreamPublisher`.
 
 // Restoring legacy wrapper functions expected by handlers
 use sqlx::PgPool;
 use crate::models::Tenant;
 
 pub async fn publish_tenant_created(
-    _pool: &PgPool,
-    _tenant: &Tenant,
-    _publisher: &platform::streams::StreamPublisher,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant: &Tenant,
 ) -> Result<(), String> {
-    Ok(())
+    let payload = serde_json::json!({
+        "tenant_id": tenant.id,
+        "name": tenant.name,
+        "slug": tenant.slug,
+        "config": tenant.config,
+        "timestamp": chrono::Utc::now()
+    });
+    platform::streams::insert_outbox_event(tx, "tenant.created", payload)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn publish_tenant_updated(
-    _pool: &PgPool,
-    _tenant: &Tenant,
-    _publisher: &platform::streams::StreamPublisher,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant: &Tenant,
 ) -> Result<(), String> {
-    Ok(())
+    let payload = serde_json::json!({
+        "tenant_id": tenant.id,
+        "name": tenant.name,
+        "slug": tenant.slug,
+        "config": tenant.config,
+        "timestamp": chrono::Utc::now()
+    });
+    platform::streams::insert_outbox_event(tx, "tenant.updated", payload)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn publish_tenant_deleted(
-    _pool: &PgPool,
-    _tenant: &Tenant,
-    _publisher: &platform::streams::StreamPublisher,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant: &Tenant,
 ) -> Result<(), String> {
-    Ok(())
+    let payload = serde_json::json!({
+        "tenant_id": tenant.id,
+        "timestamp": chrono::Utc::now()
+    });
+    platform::streams::insert_outbox_event(tx, "tenant.deleted", payload)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn publish_agent_updated(
+    tenant_id: uuid::Uuid,
+    user_id: uuid::Uuid,
+    team: &str,
+    available: bool,
+    publisher: &platform::streams::StreamPublisher,
+) {
+    let payload = serde_json::json!({
+        "tenant_id": tenant_id,
+        "user_id": user_id,
+        "team": team,
+        "available": available,
+        "timestamp": chrono::Utc::now()
+    });
+    if let Err(e) = publisher.publish("tenant.agent_updated", &payload).await {
+        tracing::error!("Failed to publish tenant.agent_updated: {}", e);
+    }
 }

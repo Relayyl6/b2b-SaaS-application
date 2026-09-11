@@ -62,6 +62,8 @@ pub struct UpdateOrderStatus {
 #[serde(rename_all = "lowercase")]
 pub enum OrderStatus {
     Pending,
+    PendingInventory,
+    RequiresManualReview,
     Processing,
     Confirmed,
     Shipped,
@@ -95,7 +97,7 @@ pub struct OrderEvent {
     pub expires_at: DateTime<Utc>,
     pub user_id: Option<Uuid>,
     pub status: Option<OrderStatus>,
-    
+
     // Command routing fields
     pub notification_channel: Option<String>,
     pub refund_amount: Option<f64>,
@@ -107,11 +109,56 @@ mod tests {
 
     #[test]
     fn test_order_status_serialization() {
-        assert_eq!(serde_json::to_string(&OrderStatus::Pending).unwrap(), "\"pending\"");
-        assert_eq!(serde_json::to_string(&OrderStatus::Confirmed).unwrap(), "\"confirmed\"");
-        
+        assert_eq!(
+            serde_json::to_string(&OrderStatus::Pending).unwrap(),
+            "\"pending\""
+        );
+        assert_eq!(
+            serde_json::to_string(&OrderStatus::Confirmed).unwrap(),
+            "\"confirmed\""
+        );
+
         let status: OrderStatus = serde_json::from_str("\"shipped\"").unwrap();
         assert_eq!(status, OrderStatus::Shipped);
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, FromRow, ToSchema)]
+pub struct Cart {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub customer_id: Option<Uuid>,
+    pub total_amount: f64,
+    pub currency: String,
+    pub item_count: i32,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub abandoned_at: Option<DateTime<Utc>>,
+    pub recovery_attempts: i32,
+    pub last_recovery_attempt: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, ToSchema)]
+pub struct CreateCartRequest {
+    pub customer_id: Option<Uuid>,
+    pub currency: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, ToSchema)]
+pub struct AddCartItemRequest {
+    pub product_id: Uuid,
+    pub quantity: i32,
+    pub unit_price: f64,
+}
+
+#[derive(Serialize, Deserialize, Debug, FromRow, ToSchema)]
+pub struct CartItem {
+    pub id: Uuid,
+    pub cart_id: Uuid,
+    pub product_id: Uuid,
+    pub quantity: i32,
+    pub unit_price: f64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}

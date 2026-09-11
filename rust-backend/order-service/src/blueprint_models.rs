@@ -1,7 +1,7 @@
 // Auto-generated foundational structs from blueprints
 // These must be integrated into models.rs manually
 
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 // --- Blueprint API Payload ---
 // POST /api/v1/commerce/rfqs
@@ -1353,4 +1353,3 @@ use serde::{Serialize, Deserialize};
 //     accountId: "acc_666"
 //   });
 // --- End Payload ---
-

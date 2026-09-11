@@ -5,6 +5,75 @@ use chrono::Utc;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::time::{interval, Duration};
+use serde::Deserialize;
+use uuid::Uuid;
+use platform::streams::consume_json;
+use std::env;
+
+#[derive(Deserialize, Debug)]
+pub struct ReserveCommandEvent {
+    pub order_id: Uuid,
+    pub product_id: Uuid,
+    pub qty: i32,
+}
+
+pub async fn start_reservation_command_worker(pool: PgPool, redis_pub: Data<RedisPublisher>) {
+    let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:6379".to_string());
+    let consumer = env::var("CONSUMER_NAME").unwrap_or_else(|_| "inventory-reserve".to_string());
+    
+    tokio::spawn(async move {
+        let _ = consume_json::<ReserveCommandEvent, _, _>(
+            &redis_url,
+            "inventory-reserve-group",
+            &consumer,
+            &["inventory.reserve_command"],
+            move |envelope| {
+                let pool = pool.clone();
+                let redis_pub = redis_pub.clone();
+                async move {
+                    let event = envelope.payload;
+                    let order_id = event.order_id;
+                    let product_id = event.product_id;
+                    let qty = event.qty;
+
+                    let row = sqlx::query(
+                        r#"
+                        UPDATE inventory 
+                        SET quantity = quantity - $1 
+                        WHERE product_id = $2 AND quantity >= $1 
+                        RETURNING id
+                        "#
+                    )
+                    .bind(qty)
+                    .bind(product_id)
+                    .fetch_optional(&pool)
+                    .await?;
+
+                    if row.is_some() {
+                        let success_event = json!({
+                            "event_type": "inventory.reserved",
+                            "order_id": order_id,
+                            "product_id": product_id,
+                            "qty": qty,
+                        });
+                        let _ = redis_pub.publish("inventory.reserved", &success_event).await;
+                    } else {
+                        let failure_event = json!({
+                            "event_type": "inventory.reservation_failed",
+                            "order_id": order_id,
+                            "product_id": product_id,
+                            "qty": qty,
+                        });
+                        let _ = redis_pub.publish("inventory.reservation_failed", &failure_event).await;
+                    }
+
+                    Ok(())
+                }
+            }
+        ).await;
+    });
+}
+
 
 pub async fn start_reservation_expiration_worker(pool: PgPool, redis_pub: Data<RedisPublisher>) {
     tokio::spawn(async move {

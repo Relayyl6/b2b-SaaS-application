@@ -84,30 +84,31 @@ mod tests {
 
         // Test valid state transition and valid version (Pending -> Confirmed)
         let order = update_order_status_db(
-            &pool, 
-            order_id, 
-            crate::models::OrderStatus::Confirmed, 
-            Some(1), 
-            None, 
-            None
-        ).await.expect("Valid transition should succeed");
+            &pool,
+            order_id,
+            crate::models::OrderStatus::Confirmed,
+            Some(1),
+            None,
+            None,
+        )
+        .await
+        .expect("Valid transition should succeed");
 
         assert_eq!(order.version, 2);
         assert_eq!(order.status, crate::models::OrderStatus::Confirmed);
 
         // Test invalid version update (version is now 2, we expect 1)
         let err = update_order_status_db(
-            &pool, 
-            order_id, 
-            crate::models::OrderStatus::Shipped, 
+            &pool,
+            order_id,
+            crate::models::OrderStatus::Shipped,
             Some(1), // Mismatched version
-            None, 
-            None
-        ).await.expect_err("Should fail due to version mismatch");
-        
+            None,
+            None,
+        )
+        .await
+        .expect_err("Should fail due to version mismatch");
+
         assert!(matches!(err, sqlx::Error::RowNotFound));
     }
 }
-
-
-

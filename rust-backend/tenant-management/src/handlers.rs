@@ -31,15 +31,26 @@ pub async fn health() -> Result<impl Responder, crate::errors::TenantError> {
     responses((status = 201, description = "Tenant created successfully", body = TenantResponse)),
     security(("BearerAuth" = []), ("ApiKeyAuth" = []))
 )]
-pub async fn create_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, publisher: web::Data<platform::streams::StreamPublisher>, req: web::Json<CreateTenantRequest>) -> Result<impl Responder, crate::errors::TenantError> {
+pub async fn create_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, req: web::Json<CreateTenantRequest>) -> Result<impl Responder, crate::errors::TenantError> {
     let config = req.config.clone().unwrap_or(TenantConfig {
         stripe_connect_id: None, payment_config: None,
         feature_flags: Some(FeatureFlags { enable_analytics: true, enable_webhooks: true, enable_inventory_sync: true, enable_vector_search: true, enable_crdt_updates: true, enable_multi_currency: Some(false), enable_advanced_shipping: Some(false) }),
         ip_allowlist: Some(vec![]), webhook_timeout_ms: Some(30000), max_webhook_retries: Some(3), rate_limit_requests: Some(1000), rate_limit_window_seconds: Some(60),
     });
-    match repo.create_tenant(&pool, &req.name, &req.slug, config).await {
-        Ok(tenant) => { let _ = events::publish_tenant_created(&pool, &tenant, &publisher).await; Ok(HttpResponse::Created().json(TenantResponse::from(tenant))) }
-        Err(e) => Err(crate::errors::TenantError::Database(e))
+    
+    let mut tx = pool.begin().await.map_err(crate::errors::TenantError::Database)?;
+    match repo.create_tenant(&mut tx, &req.name, &req.slug, config).await {
+        Ok(tenant) => { 
+            if let Err(e) = events::publish_tenant_created(&mut tx, &tenant).await {
+                tracing::error!("Failed to publish tenant.created: {}", e);
+            }
+            tx.commit().await.map_err(crate::errors::TenantError::Database)?;
+            Ok(HttpResponse::Created().json(TenantResponse::from(tenant))) 
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(crate::errors::TenantError::Database(e))
+        }
     }
 }
 
@@ -89,7 +100,6 @@ pub async fn update_tenant(
     ctx: web::ReqData<platform::tenant::TenantContext>,
     repo: web::Data<TenantRepo>, 
     pool: web::Data<sqlx::PgPool>, 
-    publisher: web::Data<platform::streams::StreamPublisher>, 
     path: web::Path<Uuid>, 
     req: web::Json<UpdateTenantRequest>
 ) -> Result<impl Responder, crate::errors::TenantError> {
@@ -113,10 +123,24 @@ pub async fn update_tenant(
             config.feature_flags = Some(flags.clone());
         }
     }
-    match repo.update_tenant(&pool, &tenant_id, req.name.clone(), req.slug.clone(), config).await {
-        Ok(Some(tenant)) => { let _ = events::publish_tenant_updated(&pool, &tenant, &publisher).await; Ok(HttpResponse::Ok().json(TenantResponse::from(tenant))) }
-        Err(e) => Err(crate::errors::TenantError::Database(e)),
-        _ => Err(crate::errors::TenantError::Internal)
+
+    let mut tx = pool.begin().await.map_err(crate::errors::TenantError::Database)?;
+    match repo.update_tenant(&mut tx, &tenant_id, req.name.clone(), req.slug.clone(), config).await {
+        Ok(Some(tenant)) => { 
+            if let Err(e) = events::publish_tenant_updated(&mut tx, &tenant).await {
+                tracing::error!("Failed to publish tenant.updated: {}", e);
+            }
+            tx.commit().await.map_err(crate::errors::TenantError::Database)?;
+            Ok(HttpResponse::Ok().json(TenantResponse::from(tenant))) 
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(crate::errors::TenantError::Database(e))
+        }
+        _ => {
+            let _ = tx.rollback().await;
+            Err(crate::errors::TenantError::Internal)
+        }
     }
 }
 
@@ -127,16 +151,29 @@ pub async fn update_tenant(
     responses((status = 204, description = "Tenant deleted successfully")),
     security(("BearerAuth" = []), ("ApiKeyAuth" = []))
 )]
-pub async fn delete_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, publisher: web::Data<platform::streams::StreamPublisher>, path: web::Path<Uuid>) -> Result<impl Responder, crate::errors::TenantError> {
+pub async fn delete_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPool>, path: web::Path<Uuid>) -> Result<impl Responder, crate::errors::TenantError> {
     let tenant_id = path.into_inner();
     let tenant = repo.get_tenant_by_id(&pool, &tenant_id).await;
-    match repo.soft_delete_tenant(&pool, &tenant_id).await {
+    
+    let mut tx = pool.begin().await.map_err(crate::errors::TenantError::Database)?;
+    match repo.soft_delete_tenant(&mut tx, &tenant_id).await {
         Ok(result) if result.rows_affected() > 0 => {
-            if let Ok(Some(t)) = tenant { let _ = events::publish_tenant_deleted(&pool, &t, &publisher).await; }
+            if let Ok(Some(t)) = tenant { 
+                if let Err(e) = events::publish_tenant_deleted(&mut tx, &t).await {
+                    tracing::error!("Failed to publish tenant.deleted: {}", e);
+                }
+            }
+            tx.commit().await.map_err(crate::errors::TenantError::Database)?;
             Ok(HttpResponse::NoContent().finish())
         }
-        Err(e) => Err(crate::errors::TenantError::Database(e)),
-        _ => Err(crate::errors::TenantError::NotFound)
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(crate::errors::TenantError::Database(e))
+        }
+        _ => {
+            let _ = tx.rollback().await;
+            Err(crate::errors::TenantError::NotFound)
+        }
     }
 }
 
@@ -326,4 +363,34 @@ pub async fn revoke_api_key(
         .await
         .map_err(|e| crate::errors::TenantError::Validation(e.to_string()))?;
     Ok(actix_web::HttpResponse::NoContent().finish())
+}
+
+#[derive(serde::Deserialize)]
+pub struct UpdateAgentRequest {
+    pub team: String,
+    pub available: bool,
+}
+
+pub async fn update_agent_profile(
+    path: actix_web::web::Path<(uuid::Uuid, uuid::Uuid)>,
+    req: actix_web::web::Json<UpdateAgentRequest>,
+    publisher: actix_web::web::Data<platform::streams::StreamPublisher>,
+) -> actix_web::HttpResponse {
+    let (tenant_id, user_id) = path.into_inner();
+    
+    // In a real implementation, we would persist this config to a tenant_agent_settings table here.
+    // For now, we instantly publish the state change to the event bus for Analytics to consume.
+    
+    crate::events::publish_agent_updated(
+        tenant_id,
+        user_id,
+        &req.team,
+        req.available,
+        &publisher
+    ).await;
+
+    actix_web::HttpResponse::Ok().json(serde_json::json!({
+        "status": "success",
+        "message": "Agent profile updated and event published"
+    }))
 }

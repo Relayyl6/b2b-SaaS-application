@@ -38,5 +38,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route(
             "/products/{supplier_id}",
             web::get().to(handlers::get_products_for_supplier),
-        );
+        )
+        // Category management — publishes category.created / category.updated events
+        .route("/categories", web::post().to(handlers::create_category))
+        .route("/categories/{category_id}", web::put().to(handlers::update_category));
 }

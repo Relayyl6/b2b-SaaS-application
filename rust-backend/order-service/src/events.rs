@@ -1,9 +1,9 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use uuid::Uuid;
-use chrono::{DateTime, Utc};
 use std::sync::Arc;
-use tracing::{info, error};
+use tracing::{error, info};
+use uuid::Uuid;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct OrderServiceEvent {
@@ -75,7 +75,10 @@ impl EventPublisher {
 
     pub async fn publish(&self, event_name: &str, payload: Value) -> Result<(), String> {
         if let Some(publisher) = &self.stream_publisher {
-            publisher.publish(event_name, &payload).await.map_err(|e| e.to_string())?;
+            publisher
+                .publish(event_name, &payload)
+                .await
+                .map_err(|e| e.to_string())?;
             info!("Event published to Redis Streams: {}", event_name);
         } else {
             info!("Event published (noop): {}", event_name);

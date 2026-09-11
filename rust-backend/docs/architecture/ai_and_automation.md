@@ -1212,7 +1212,7 @@ Manual procurement processes lead to critical supply chain delays and human erro
 Magento's PHP monolith structure heavily struggles with concurrent external API calls to hundreds of suppliers, blocking workers and crashing, while our Tokio-based async workers handle thousands of concurrent outbound PO generations flawlessly.
 
 ---
-**6. Natural Language Product Search (Vector-based)**
+<!-- **6. Natural Language Product Search (Vector-based)**
 
 **The Problem It Solves:**
 B2B buyers frequently use colloquial terms or complex technical specs that rigid keyword searches miss. Vector-based semantic search improves search conversion rates by 25% by understanding the intent behind queries like "heavy duty waterproof joint."
@@ -1260,10 +1260,10 @@ B2B buyers frequently use colloquial terms or complex technical specs that rigid
   ```
 
 **Why This Feature Creates Competitive Moat:**
-Shopify Plus search relies heavily on third-party apps like Algolia which get throttled by strict API rate limits for massive catalogs, while our native embedded Qdrant vector search handles unlimited queries with sub-50ms latency.
+Shopify Plus search relies heavily on third-party apps like Algolia which get throttled by strict API rate limits for massive catalogs, while our native embedded Qdrant vector search handles unlimited queries with sub-50ms latency. -->
 
 ---
-**7. Smart Cart Abandonment Recovery**
+<!-- **7. Smart Cart Abandonment Recovery**
 
 **The Problem It Solves:**
 Standard, static email reminders are easily ignored. AI-driven recovery optimizes the timing, discount offered, and channel (SMS vs Email vs WhatsApp) based on the specific buyer's historical behavior, boosting recovery by 18%.
@@ -1307,7 +1307,7 @@ Standard, static email reminders are easily ignored. AI-driven recovery optimize
   ```
 
 **Why This Feature Creates Competitive Moat:**
-Commercetools requires you to build and host your own event streaming infrastructure to orchestrate multi-channel recovery, whereas our native RabbitMQ integrations trigger recovery models seamlessly out-of-the-box for all tenants.
+Commercetools requires you to build and host your own event streaming infrastructure to orchestrate multi-channel recovery, whereas our native RabbitMQ integrations trigger recovery models seamlessly out-of-the-box for all tenants. -->
 
 ---
 **8. Cognitive Customer Support Triage**

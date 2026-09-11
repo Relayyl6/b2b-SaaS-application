@@ -119,27 +119,27 @@ pub async fn update_user_handler(
 
     match res {
         Ok(user) => {
-            tx.commit().await.unwrap();
-
             #[derive(serde::Serialize)]
             struct UserUpdatedEvent {
                 tenant_id: Uuid,
                 user_id: String,
+                full_name: String,
                 email: String,
                 role: String,
                 timestamp: chrono::DateTime<chrono::Utc>,
             }
 
-            redis_pub.publish_async(
-                "user.updated",
-                UserUpdatedEvent {
-                    tenant_id: tenant.tenant_id,
-                    user_id: user.id.to_string(),
-                    email: user.email.clone(),
-                    role: format!("{:?}", user.role),
-                    timestamp: chrono::Utc::now(),
-                },
-            );
+            let event_val = serde_json::to_value(UserUpdatedEvent {
+                tenant_id: tenant.tenant_id,
+                user_id: user.id.to_string(),
+                full_name: user.full_name.clone(),
+                email: user.email.clone(),
+                role: format!("{:?}", user.role),
+                timestamp: chrono::Utc::now(),
+            }).unwrap();
+            
+            let _ = platform::streams::insert_outbox_event(&mut tx, "user.updated", event_val).await;
+            tx.commit().await.unwrap();
 
             HttpResponse::Ok().json(serde_json::json!({
                 "message": "user updated successfully",
@@ -210,8 +210,6 @@ pub async fn delete_user_handler(
         .await
     {
         Ok(_) => {
-            tx.commit().await.unwrap();
-
             #[derive(serde::Serialize)]
             struct UserDeletedEvent {
                 tenant_id: Uuid,
@@ -220,15 +218,15 @@ pub async fn delete_user_handler(
                 timestamp: chrono::DateTime<chrono::Utc>,
             }
 
-            redis_pub.publish_async(
-                "user.deleted",
-                UserDeletedEvent {
-                    tenant_id: tenant.tenant_id,
-                    deleted_user_id: target_user_id,
-                    deleted_by: auth_user_id,
-                    timestamp: chrono::Utc::now(),
-                },
-            );
+            let event_val = serde_json::to_value(UserDeletedEvent {
+                tenant_id: tenant.tenant_id,
+                deleted_user_id: target_user_id,
+                deleted_by: auth_user_id,
+                timestamp: chrono::Utc::now(),
+            }).unwrap();
+
+            let _ = platform::streams::insert_outbox_event(&mut tx, "user.deleted", event_val).await;
+            tx.commit().await.unwrap();
 
             HttpResponse::Ok().json(serde_json::json!({"message": "User deactivated successfully"}))
         },

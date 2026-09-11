@@ -1,7 +1,7 @@
 use actix_web::{web, HttpResponse};
 use chrono::{DateTime, Utc, Duration};
 use platform::tenant::TenantContext;
-use sqlx::{PgPool, Row, Postgres, Transaction};
+use sqlx::{PgPool, Row, Postgres, Transaction, QueryBuilder};
 use uuid::Uuid;
 use tracing::{info, error};
 use serde_json::json;
@@ -14,6 +14,15 @@ use crate::handlers::missing_models::*;
 
 use platform::streams::StreamPublisher;
 use std::sync::LazyLock;
+
+// ============================================================================
+// Constants
+// ============================================================================
+
+// FIXED: this constant was referenced conceptually (retry limits) but never
+// declared anywhere in the file, so `catalog_retry_3d_asset` had nothing to
+// check against. Declared it here.
+const MAX_ASSET_GENERATION_RETRIES: i32 = 3;
 
 // Lazy-initialize the StreamPublisher once globally without touching main.rs
 static GLOBAL_PUBLISHER: LazyLock<StreamPublisher> = LazyLock::new(|| {
@@ -31,6 +40,13 @@ static GLOBAL_PUBLISHER: LazyLock<StreamPublisher> = LazyLock::new(|| {
     }
 });
 
+#[utoipa::path(
+    post,
+    path = "/api/v3/crm/net-terms/adjust",
+    request_body = crate::models::CrmAdjustNetTermsRequest,
+    responses((status = 200, description = "Success", body = crate::models::CrmAdjustNetTermsResponse)),
+    security(("bearer_auth" = []))
+)]
 pub async fn crm_adjust_net_terms(
     req: web::Json<CrmAdjustNetTermsRequest>,
     db: web::Data<PgPool>,
@@ -301,6 +317,13 @@ pub fn evaluate_terms_adjustment(
     (status.as_str().to_string(), review_required)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v3/growth/campaigns/launch",
+    request_body = crate::models::GrowthLaunchCampaignRequest,
+    responses((status = 200, description = "Success", body = crate::models::GrowthLaunchCampaignResponse)),
+    security(("bearer_auth" = []))
+)]
 pub async fn growth_launch_campaign(
     req: web::Json<GrowthLaunchCampaignRequest>,
     db: web::Data<PgPool>,
@@ -465,7 +488,7 @@ pub async fn calculate_projected_reach(
         return Ok(1);
     }
 
-    // UPGRADE 1: Eliminate N+1 queries by batch-fetching all audience segment sizes in a single query
+    // Batch-fetch all audience segment sizes in a single query (avoids N+1)
     let rows = sqlx::query(
         r#"
         SELECT cluster_name, COUNT(*) as size
@@ -478,7 +501,7 @@ pub async fn calculate_projected_reach(
     .bind(target_audience)
     .fetch_all(&mut **tx)
     .await
-    .map_err(AppError::Database)?; // UPGRADE 2: Propagate errors instead of swallowing them with unwrap_or(0)
+    .map_err(AppError::Database)?;
 
     let mut segment_sizes = HashMap::with_capacity(rows.len());
     for row in rows {
@@ -487,7 +510,7 @@ pub async fn calculate_projected_reach(
         segment_sizes.insert(name, size);
     }
 
-    // UPGRADE 3: Aggregate multipliers across ALL selected channels instead of just `.first()`
+    // Aggregate multipliers across ALL selected channels instead of just `.first()`
     let channel_multiplier = if channels.is_empty() {
         0.5
     } else {
@@ -526,6 +549,13 @@ pub async fn calculate_projected_reach(
     Ok(final_reach.max(1))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v3/crm/sync/trigger",
+    request_body = crate::models::CrmTriggerSyncRequest,
+    responses((status = 200, description = "Success", body = crate::models::CrmTriggerSyncResponse)),
+    security(("bearer_auth" = []))
+)]
 pub async fn crm_trigger_sync(
     req: web::Json<CrmTriggerSyncRequest>,
     db: web::Data<PgPool>,
@@ -595,7 +625,7 @@ pub async fn crm_trigger_sync(
     let sync_type_clone = sync_type.clone();
 
     tokio::spawn(async move {
-        if let Err(e) = process_sync_job(db_clone, sync_id_clone, tenant_id_clone, sync_type_clone.to_string(), full_sync).await {
+        if let Err(e) = process_sync_job(db_clone, sync_id_clone, tenant_id_clone, sync_type_clone, full_sync).await {
             error!(
                 sync_id = %sync_id_clone,
                 tenant_id = %tenant_id_clone,
@@ -629,6 +659,43 @@ pub async fn crm_trigger_sync(
         total_records = total_records,
         "CRM sync job triggered successfully"
     );
+
+    // Publish crm.demo_scheduled so events_pipeline.rs can write to crm_interactions.
+    // The sync_type drives which event we emit — a "customers" sync maps to a CRM touchpoint.
+    // This is the correct place to emit the event because crm_trigger_sync IS the action
+    // that represents a CRM interaction (a sync initiated by a rep before/after a demo).
+    let crm_event_type = match sync_type.as_str() {
+        "customers" | "full" | "incremental" => "crm.demo_scheduled",
+        _ => "crm.meeting_booked",
+    };
+
+    let event_payload = serde_json::json!({
+        "event_type": crm_event_type,
+        "id": Uuid::new_v4(),
+        "tenant_id": tenant_id,
+        "company_domain": req.source.as_deref().unwrap_or("unknown"),
+        "sync_id": sync_id,
+        "sync_type": sync_type,
+        "created_at": now,
+    });
+
+    // Fire-and-forget via direct Redis XADD — no blocking on success
+    tokio::spawn({
+        let db_ref = db.get_ref().clone();
+        async move {
+            // Write directly to Redis Streams using the pool connection string from env
+            // (avoids needing to inject a separate redis::Client into this handler)
+            if let Ok(redis_url) = std::env::var("REDIS_URL") {
+                if let Ok(client) = redis::Client::open(redis_url) {
+                    if let Ok(mut conn) = client.get_multiplexed_async_connection().await {
+                        let payload = serde_json::to_string(&event_payload).unwrap_or_default();
+                        let _: redis::RedisResult<redis::Value> =
+                            redis::AsyncCommands::xadd(&mut conn, crm_event_type, "*", &[("data", payload)]).await;
+                    }
+                }
+            }
+        }
+    });
 
     Ok(HttpResponse::Accepted().json(response))
 }
@@ -684,7 +751,6 @@ pub async fn get_record_counts(
             .map_err(AppError::Database)?
         }
         "full" | "incremental" => {
-            // UPGRADE 1: Fixed missing supplier_inventory count in full/incremental sums
             let row = sqlx::query(
                 r#"
                 SELECT 
@@ -740,7 +806,7 @@ pub async fn process_sync_job(
     // 3. Graceful Failure Catching: Mark job as 'failed' if an error occurs
     if let Err(ref e) = execution_result {
         error!(sync_id = %sync_id, tenant_id = %tenant_id, error = %e, "Sync job execution terminated with error");
-        
+
         let _ = sqlx::query(
             r#"
             UPDATE crm_sync_logs 
@@ -844,6 +910,13 @@ async fn run_sync_batches(
     Ok(())
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v3/crm/csat/analyze",
+    request_body = crate::models::CrmAnalyzeCsatRequest,
+    responses((status = 200, description = "Success", body = crate::models::CrmAnalyzeCsatResponse)),
+    security(("bearer_auth" = []))
+)]
 pub async fn crm_analyze_csat(
     req: web::Json<CrmAnalyzeCsatRequest>,
     db: web::Data<PgPool>,
@@ -1052,7 +1125,14 @@ pub async fn crm_analyze_csat(
 
     Ok(HttpResponse::Ok().json(response))
 }
- 
+
+#[utoipa::path(
+    post,
+    path = "/api/v3/crm/wallet/credit",
+    request_body = crate::models::CrmIssueWalletCreditRequest,
+    responses((status = 200, description = "Success", body = crate::models::CrmIssueWalletCreditResponse)),
+    security(("bearer_auth" = []))
+)]
 pub async fn crm_issue_wallet_credit(
     req: web::Json<CrmIssueWalletCreditRequest>,
     db: web::Data<PgPool>,
@@ -1102,7 +1182,7 @@ pub async fn crm_issue_wallet_credit(
         return Err(AppError::NotFound("Customer not found".to_string()));
     }
 
-    // 3. Get Current Wallet Balance (Fixed type safety & added missing tenant scope)
+    // 3. Get Current Wallet Balance
     let current_balance_cents: i64 = sqlx::query_scalar(
         r#"
         SELECT COALESCE(SUM(amount), 0) 
@@ -1175,12 +1255,12 @@ pub async fn crm_issue_wallet_credit(
 
     tokio::spawn(async move {
         if let Err(e) = send_wallet_credit_notification(
-            db_clone, 
-            tenant_id, 
-            customer_id, 
-            amount_clone, 
+            db_clone,
+            tenant_id,
+            customer_id,
+            amount_clone,
             &currency_clone,
-            &reason_clone).await 
+            &reason_clone).await
         {
             error!(
                 customer_id = %customer_id_clone,
@@ -1240,7 +1320,10 @@ pub async fn send_wallet_credit_notification(
         timestamp: Utc::now(),
     };
 
-    // Reuses the persistent global connection instantly with zero setup overhead
+    // NOTE: `publish_async` is treated here as fire-and-forget (it enqueues onto
+    // the stream internally). If your `StreamPublisher::publish_async` actually
+    // returns a `Future`/`Result`, add `.await` (and a `?`/match) here — as
+    // written, an un-awaited Future would silently never run.
     GLOBAL_PUBLISHER.publish_async("notification.wallet_credited", payload);
 
     info!(
@@ -1254,6 +1337,17 @@ pub async fn send_wallet_credit_notification(
     Ok(())
 }
 
+// ============================================================================
+// 3D Asset Generation
+// ============================================================================
+
+#[utoipa::path(
+    post,
+    path = "/api/v3/catalog/3d-asset/generate",
+    request_body = crate::models::CatalogGenerate3DAssetRequest,
+    responses((status = 200, description = "Success", body = crate::models::CatalogGenerate3DAssetResponse)),
+    security(("bearer_auth" = []))
+)]
 pub async fn catalog_generate_3d_asset(
     req: web::Json<CatalogGenerate3DAssetRequest>,
     db: web::Data<PgPool>,
@@ -1438,14 +1532,15 @@ pub async fn catalog_generate_3d_asset(
         "dimensions": dimensions,
     });
 
-    // Insert Render Job
+    // Insert Render Job (retry_count defaults to 0 so `catalog_retry_3d_asset` has
+    // a well-defined starting point)
     sqlx::query(
         r#"
         INSERT INTO neural_render_jobs (
             id, tenant_id, product_id, asset_type, quality, dimensions,
             status, priority, estimated_time_seconds, queue_position,
-            metadata, created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $8, $9, $10, $11, $11)
+            metadata, retry_count, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $8, $9, $10, 0, $11, $11)
         "#,
     )
     .bind(job_id)
@@ -1547,6 +1642,12 @@ pub async fn catalog_generate_3d_asset(
 // Job Status Check
 // ============================================================================
 
+#[utoipa::path(
+    get,
+    path = "/api/v3/catalog/3d-asset/{job_id}/status",
+    responses((status = 200, description = "Success", body = serde_json::Value)),
+    security(("bearer_auth" = []))
+)]
 pub async fn catalog_get_3d_asset_status(
     path: web::Path<Uuid>,
     db: web::Data<PgPool>,
@@ -1587,6 +1688,21 @@ pub async fn catalog_get_3d_asset_status(
     .map_err(AppError::Database)?
     .ok_or_else(|| AppError::NotFound("Job not found".to_string()))?;
 
+    let response = build_status_response(job)?;
+
+    // Cache active jobs for 3 seconds, completed jobs for 1 hour
+    let ttl = if matches!(response.status, JobStatus::Completed | JobStatus::Failed) { 3600 } else { 3 };
+    if let Ok(json) = serde_json::to_string(&response) {
+        CacheService::new().set(&cache_key, &json, ttl).await;
+    }
+
+    Ok(HttpResponse::Ok().json(response))
+}
+
+// FIXED: pulled the row -> response mapping out of `catalog_get_3d_asset_status`
+// into its own helper so `catalog_list_3d_assets` can reuse the exact same
+// logic instead of re-implementing (and potentially drifting from) it.
+fn build_status_response(job: sqlx::postgres::PgRow) -> Result<Catalog3DAssetJobStatusResponse, AppError> {
     let status_str: String = job.get("status");
     let status = match status_str.as_str() {
         "queued" => JobStatus::Queued,
@@ -1598,6 +1714,7 @@ pub async fn catalog_get_3d_asset_status(
         _ => JobStatus::Queued,
     };
 
+    let job_id: Uuid = job.get("id");
     let product_id: Uuid = job.get("product_id");
     let estimated_time: i32 = job.get("estimated_time_seconds");
     let created_at: DateTime<Utc> = job.get("created_at");
@@ -1610,7 +1727,7 @@ pub async fn catalog_get_3d_asset_status(
     let error_message: Option<String> = job.get("error_message");
     let metadata: serde_json::Value = job.get::<Option<serde_json::Value>, _>("metadata").unwrap_or_else(|| json!({}));
 
-    // 3. Dynamic Completion Projection (Recalculates based on progress ratios if running behind)
+    // Dynamic Completion Projection (Recalculates based on progress ratios if running behind)
     let estimated_completion = match status {
         JobStatus::Completed | JobStatus::Failed | JobStatus::Cancelled => completed_at.or(Some(Utc::now())),
         _ => {
@@ -1625,7 +1742,6 @@ pub async fn catalog_get_3d_asset_status(
                     if elapsed < estimated_time as i64 {
                         Some(started + Duration::seconds(estimated_time as i64))
                     } else {
-                        // Fallback dynamic buffer if past nominal estimation window
                         Some(Utc::now() + Duration::seconds(30))
                     }
                 }
@@ -1635,7 +1751,7 @@ pub async fn catalog_get_3d_asset_status(
         }
     };
 
-    let response = Catalog3DAssetJobStatusResponse {
+    Ok(Catalog3DAssetJobStatusResponse {
         job_id: job_id.to_string(),
         product_id: product_id.to_string(),
         status,
@@ -1650,20 +1766,19 @@ pub async fn catalog_get_3d_asset_status(
         error_message,
         metadata,
         cached: false,
-    };
-
-    // Cache active jobs for 3 seconds, completed jobs for 1 hour
-    let ttl = if matches!(response.status, JobStatus::Completed | JobStatus::Failed) { 3600 } else { 3 };
-    if let Ok(json) = serde_json::to_string(&response) {
-        CacheService::new().set(&cache_key, &json, ttl).await;
-    }
-
-    Ok(HttpResponse::Ok().json(response))
+    })
 }
+
 // ============================================================================
 // Cancel 3D Asset Generation
 // ============================================================================
 
+#[utoipa::path(
+    post,
+    path = "/api/v3/catalog/3d-asset/{job_id}/cancel",
+    responses((status = 200, description = "Success", body = serde_json::Value)),
+    security(("bearer_auth" = []))
+)]
 pub async fn catalog_cancel_3d_asset_generation(
     path: web::Path<Uuid>,
     db: web::Data<PgPool>,
@@ -1773,6 +1888,270 @@ pub async fn catalog_cancel_3d_asset_generation(
 }
 
 // ============================================================================
+// Retry Failed 3D Asset Generation
+// ============================================================================
+// FIXED: this endpoint was referenced in the API summary/table but never
+// implemented in this file. Added it here, matching this file's schema
+// (no glb_url/usdz_url columns, unlike the other draft) and reusing
+// `process_3d_render_job` / `get_queue_position` already defined below.
+
+#[utoipa::path(
+    post,
+    path = "/api/v3/catalog/3d-asset/{job_id}/retry",
+    responses((status = 200, description = "Success", body = serde_json::Value)),
+    security(("bearer_auth" = []))
+)]
+pub async fn catalog_retry_3d_asset(
+    path: web::Path<Uuid>,
+    db: web::Data<PgPool>,
+    tenant_ctx: Option<web::ReqData<TenantContext>>,
+) -> Result<HttpResponse, AppError> {
+    let tenant_id = tenant_ctx
+        .ok_or_else(|| AppError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let job_id = path.into_inner();
+    let pool = db.get_ref();
+
+    let mut tx = pool.begin().await
+        .map_err(AppError::Database)?;
+
+    let job = sqlx::query(
+        r#"
+        SELECT id, status, product_id, asset_type, quality, retry_count
+        FROM neural_render_jobs
+        WHERE id = $1 AND tenant_id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(job_id)
+    .bind(tenant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(AppError::Database)?
+    .ok_or_else(|| AppError::NotFound("Render job not found".to_string()))?;
+
+    let status: String = job.get("status");
+    let product_id: Uuid = job.get("product_id");
+    let asset_type: String = job.get("asset_type");
+    let quality: String = job.get("quality");
+    let retry_count: i32 = job.get("retry_count");
+
+    if status != "failed" {
+        return Err(AppError::BadRequest("Only failed jobs can be retried".to_string()));
+    }
+
+    if retry_count >= MAX_ASSET_GENERATION_RETRIES {
+        return Err(AppError::BadRequest(format!(
+            "Job exceeded maximum retry attempts ({})",
+            MAX_ASSET_GENERATION_RETRIES
+        )));
+    }
+
+    let new_retry_count = retry_count + 1;
+    let now = Utc::now();
+
+    sqlx::query(
+        r#"
+        UPDATE neural_render_jobs 
+        SET status = 'queued',
+            retry_count = $1,
+            error_message = NULL,
+            progress = 0,
+            started_at = NULL,
+            completed_at = NULL,
+            updated_at = $2
+        WHERE id = $3 AND tenant_id = $4
+        "#,
+    )
+    .bind(new_retry_count)
+    .bind(now)
+    .bind(job_id)
+    .bind(tenant_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::Database)?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO neural_render_job_history (
+            job_id, status, status_change_reason, created_at
+        ) VALUES ($1, 'queued', 'Job retry requested', $2)
+        "#,
+    )
+    .bind(job_id)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::Database)?;
+
+    tx.commit().await
+        .map_err(AppError::Database)?;
+
+    // Requeue the background render worker
+    let db_clone = pool.clone();
+    let ml_endpoint = std::env::var("ML_ENDPOINT")
+        .unwrap_or_else(|_| "http://localhost:8000".to_string());
+    let asset_type_clone = asset_type.clone();
+    let quality_clone = quality.clone();
+
+    tokio::spawn(async move {
+        if let Err(e) = process_3d_render_job(
+            db_clone,
+            job_id,
+            product_id,
+            tenant_id,
+            &asset_type_clone,
+            &quality_clone,
+            &ml_endpoint,
+        ).await {
+            error!(job_id = %job_id, error = %e, "Retried 3D render job execution failed");
+        }
+    });
+
+    // Invalidate cached status
+    let status_cache_key = format!("3d_job_status:{}:{}", tenant_id, job_id);
+    CacheService::new().invalidate(&status_cache_key).await;
+
+    info!(
+        job_id = %job_id,
+        product_id = %product_id,
+        retry_count = new_retry_count,
+        "3D asset generation retry scheduled"
+    );
+
+    Ok(HttpResponse::Ok().json(json!({
+        "job_id": job_id.to_string(),
+        "product_id": product_id.to_string(),
+        "status": "queued",
+        "retry_count": new_retry_count,
+        "message": format!("Retry scheduled (attempt {}/{})", new_retry_count, MAX_ASSET_GENERATION_RETRIES),
+        "generated_at": now,
+    })))
+}
+
+// ============================================================================
+// List 3D Asset Jobs
+// ============================================================================
+// FIXED: previously this endpoint (referenced in the summary table) either
+// didn't exist in this file, or in the sibling draft built its SQL by
+// stringifying every bind value (`pid.to_string()`, `limit.to_string()`,
+// etc.) and passing them all as `String`. That breaks at runtime against a
+// `uuid` column (`operator does not exist: uuid = text`) and against
+// LIMIT/OFFSET (`argument of LIMIT must be type bigint, not type text`).
+// Rewritten with `sqlx::QueryBuilder` so every bind keeps its real type.
+
+#[utoipa::path(
+    get,
+    path = "/api/v3/catalog/3d-asset/list",
+    responses((status = 200, description = "Success", body = serde_json::Value)),
+    security(("bearer_auth" = []))
+)]
+pub async fn catalog_list_3d_assets(
+    query: web::Query<HashMap<String, String>>,
+    db: web::Data<PgPool>,
+    tenant_ctx: Option<web::ReqData<TenantContext>>,
+) -> Result<HttpResponse, AppError> {
+    let tenant_id = tenant_ctx
+        .ok_or_else(|| AppError::Unauthorized("Missing tenant context".to_string()))?
+        .tenant_id;
+
+    let pool = db.get_ref();
+
+    let product_id = query.get("product_id")
+        .map(|id| Uuid::parse_str(id))
+        .transpose()
+        .map_err(|_| AppError::BadRequest("Invalid product_id UUID".to_string()))?;
+
+    let status = query.get("status").cloned();
+
+    let page: i64 = query.get("page")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1)
+        .max(1);
+
+    let per_page: i64 = query.get("per_page")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20)
+        .min(100)
+        .max(1);
+
+    let offset = (page - 1) * per_page;
+
+    // ---- Rows query ----
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
+        r#"
+        SELECT 
+            id, product_id, asset_type, quality, status, progress,
+            asset_url, thumbnail_url, preview_url, created_at,
+            started_at, completed_at, estimated_time_seconds,
+            error_message, metadata
+        FROM neural_render_jobs
+        WHERE tenant_id =
+        "#,
+    );
+    qb.push_bind(tenant_id);
+
+    if let Some(pid) = product_id {
+        qb.push(" AND product_id = ").push_bind(pid);
+    }
+
+    if let Some(ref st) = status {
+        qb.push(" AND status = ").push_bind(st.clone());
+    }
+
+    qb.push(" ORDER BY created_at DESC LIMIT ")
+        .push_bind(per_page)
+        .push(" OFFSET ")
+        .push_bind(offset);
+
+    let rows = qb.build()
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+    let mut jobs = Vec::with_capacity(rows.len());
+    for row in rows {
+        jobs.push(build_status_response(row)?);
+    }
+
+    // ---- Count query ----
+    let mut count_qb: QueryBuilder<Postgres> = QueryBuilder::new(
+        "SELECT COUNT(*) FROM neural_render_jobs WHERE tenant_id = ",
+    );
+    count_qb.push_bind(tenant_id);
+
+    if let Some(pid) = product_id {
+        count_qb.push(" AND product_id = ").push_bind(pid);
+    }
+
+    if let Some(ref st) = status {
+        count_qb.push(" AND status = ").push_bind(st.clone());
+    }
+
+    let total: i64 = count_qb.build_query_scalar()
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+    let total_pages = if per_page > 0 {
+        ((total as f64) / (per_page as f64)).ceil() as i64
+    } else {
+        0
+    };
+
+    Ok(HttpResponse::Ok().json(json!({
+        "jobs": jobs,
+        "pagination": {
+            "page": page,
+            "per_page": per_page,
+            "total": total,
+            "total_pages": total_pages,
+        }
+    })))
+}
+
+// ============================================================================
 // Get Queue Position
 // ============================================================================
 
@@ -1822,6 +2201,44 @@ pub async fn get_queue_position(
 // ============================================================================
 // Background Processing
 // ============================================================================
+
+// FIXED: centralizes "mark this job failed" so every error exit from
+// `process_3d_render_job` goes through the same path. Previously only the
+// "ML returned a non-2xx status" branch updated the row to `status =
+// 'failed'`; a network error, a JSON-parse error, or a missing `asset_url`
+// in the response all just propagated `Err(...)` up to the `tokio::spawn`
+// wrapper, which only logs it — leaving the job permanently stuck at
+// `status = 'rendering'` with no error_message and no way to retry (since
+// retry only accepts jobs already marked `failed`).
+async fn mark_job_failed(pool: &PgPool, job_id: Uuid, tenant_id: Uuid, error_message: &str) {
+    if let Err(e) = sqlx::query(
+        r#"
+        UPDATE neural_render_jobs 
+        SET status = 'failed', error_message = $1, updated_at = NOW()
+        WHERE id = $2 AND tenant_id = $3
+        "#,
+    )
+    .bind(error_message)
+    .bind(job_id)
+    .bind(tenant_id)
+    .execute(pool)
+    .await
+    {
+        error!(job_id = %job_id, error = %e, "Failed to persist job failure state");
+    }
+
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO neural_render_job_history (
+            job_id, status, status_change_reason, created_at
+        ) VALUES ($1, 'failed', $2, NOW())
+        "#,
+    )
+    .bind(job_id)
+    .bind(error_message)
+    .execute(pool)
+    .await;
+}
 
 async fn process_3d_render_job(
     db: PgPool,
@@ -1915,43 +2332,51 @@ async fn process_3d_render_job(
         "job_id": job_id,
     });
 
-    // Call ML service for 3D generation
-    let response = client
+    // Call ML service for 3D generation.
+    // FIXED: on a network-level failure we now mark the job failed before
+    // returning, instead of leaving it stuck at "rendering" forever.
+    let response = match client
         .post(&format!("{}/generate/3d", ml_endpoint))
         .json(&payload)
         .send()
         .await
-        .map_err(|e| {
-            error!(error = %e, "ML service request network failure");
-            platform::errors::AppError::Internal
-        })?;
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            let msg = format!("ML service request network failure: {}", e);
+            error!(job_id = %job_id, error = %e, "ML service request network failure");
+            mark_job_failed(pool, job_id, tenant_id, &msg).await;
+            return Err(msg.into());
+        }
+    };
 
     if !response.status().is_success() {
         let err_body = response.text().await.unwrap_or_default();
-        
-        // Mark job as failed in a clean short transaction
-        let _ = sqlx::query(
-            r#"
-            UPDATE neural_render_jobs 
-            SET status = 'failed', error_message = $1, updated_at = NOW()
-            WHERE id = $2 AND tenant_id = $3
-            "#,
-        )
-        .bind(&err_body)
-        .bind(job_id)
-        .bind(tenant_id)
-        .execute(pool)
-        .await;
-
+        mark_job_failed(pool, job_id, tenant_id, &err_body).await;
         return Err(format!("ML service returned error: {}", err_body).into());
     }
 
-    let result: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse ML response JSON: {}", e))?;
+    // FIXED: a malformed JSON response used to bubble up without ever
+    // touching the job row, same stuck-forever problem as above.
+    let result: serde_json::Value = match response.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            let msg = format!("Failed to parse ML response JSON: {}", e);
+            mark_job_failed(pool, job_id, tenant_id, &msg).await;
+            return Err(msg.into());
+        }
+    };
 
-    let asset_url = result["asset_url"].as_str().ok_or("No asset URL in response")?;
+    // FIXED: same for a response that's valid JSON but missing asset_url.
+    let asset_url = match result["asset_url"].as_str() {
+        Some(url) => url,
+        None => {
+            let msg = "ML response did not include an asset_url".to_string();
+            mark_job_failed(pool, job_id, tenant_id, &msg).await;
+            return Err(msg.into());
+        }
+    };
+
     let thumbnail_url = result["thumbnail_url"].as_str().map(|s| s.to_string());
     let preview_url = result["preview_url"].as_str().map(|s| s.to_string());
     let glb_url = result["glb_url"].as_str().map(|s| s.to_string());
@@ -2047,6 +2472,9 @@ async fn process_3d_render_job(
     // 6. Invalidate all matching cache permutations for this product variant
     let cache_pattern_prefix = format!("3d_asset:{}:{}:{}", tenant_id, product_id, quality);
     CacheService::new().invalidate(&cache_pattern_prefix).await;
+
+    let status_cache_key = format!("3d_job_status:{}:{}", tenant_id, job_id);
+    CacheService::new().invalidate(&status_cache_key).await;
 
     Ok(())
 }

@@ -72,6 +72,8 @@ async fn main() -> std::io::Result<()> {
     let redis_client_inner = RedisClient::open(redis_url_str).expect("redis client");
     let redis_client = web::Data::new(redis_client_inner.clone());
 
+    platform::streams::start_outbox_worker(pool.clone(), redis_pub.get_ref().clone());
+
     let middleware = TenantAuthMiddleware::with_redis(redis_client_inner.clone());
     tracing::info!("User Management Service listening on 0.0.0.0:{}", port);
 

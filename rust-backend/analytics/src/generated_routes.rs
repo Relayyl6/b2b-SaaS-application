@@ -1,5 +1,3 @@
-use crate::handlers::orders_get_history;
-use crate::handlers::catalog_auto_tag_image;
 use crate::generated_models::*;
 use actix_web::{web, HttpResponse, Responder};
 use crate::handlers::*;
@@ -1002,9 +1000,43 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                     .route("/demand-forecast", web::post().to(ai_get_demand_forecast))
                     .route("/inventory-forecast", web::post().to(ai_get_inventory_forecast))
                     .route("/churn-risk", web::post().to(ai_get_churn_risk))
-                    .route("/fraud-risk", web::post().to(ai_evaluate_fraud_risk))
+                    .route("/fraud-risk", web::post().to(crate::handlers::ai_evaluate_fraud_risk))
                     .route("/dynamic-price", web::post().to(ai_get_dynamic_price))
                     .route("/image-quality", web::post().to(ai_score_image_quality))
+                    .route("/marketing/abandonment-action", web::post().to(ai_evaluate_abandonment))
+
+                    // ------------------------------------------------------------------
+                    // Lead Scoring (Predictive B2B Sales)
+                    // ------------------------------------------------------------------
+                    .route("/sales/score-lead",       web::post().to(score_lead))
+
+                    .service(
+                        web::scope("/support")
+                            // ------------------------------------------------------------------
+                            // Support Triage
+                            // ------------------------------------------------------------------
+                            .route("triage",         web::post().to(ai_support_triage))
+                            .route("triage/webhook", web::post().to(triage_webhook))
+                            .route("category",       web::post().to(create_support_category))
+                            .route("categories",     web::get().to(list_support_categories))
+                            .route("analytics",      web::get().to(get_triage_analytics))
+                        )
+                    )
+
+            .service(
+                web::scope("/commerce/rfqs")
+                    .route("/", web::post().to(create_rfq))
+                    .route("/", web::get().to(list_rfqs))
+                    .route("/{rfq_id}", web::get().to(get_rfq))
+                    .route("/{rfq_id}", web::patch().to(update_rfq))
+                    .route("/{rfq_id}/submit", web::post().to(submit_rfq))
+                    .route("/{rfq_id}/approve", web::post().to(approve_rfq))
+                    .route("/{rfq_id}/reject", web::post().to(reject_rfq))
+                    .route("/{rfq_id}/cancel", web::post().to(cancel_rfq))
+                    .route("/{rfq_id}/quotes", web::post().to(create_quote))
+                    .route("/quotes/{quote_id}/submit", web::post().to(submit_quote))
+                    .route("/quotes/{quote_id}/accept", web::post().to(accept_quote))
+                    .route("/{rfq_id}/audit-log", web::get().to(get_audit_log)),
             )
 
             // -------------------------
@@ -1045,6 +1077,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                     .route("/3d-asset/generate", web::post().to(catalog_generate_3d_asset))
                     .route("/3d-asset/{job_id}/status", web::get().to(catalog_get_3d_asset_status))
                     .route("/3d-asset/{job_id}/cancel", web::post().to(catalog_cancel_3d_asset_generation))
+                    .route("/3d-asset/{job_id}/retry", web::post().to(catalog_retry_3d_asset)) // Added
+                    .route("/3d-asset/list", web::get().to(catalog_list_3d_assets))             // Added
             )
 
             // -------------------------
@@ -1100,6 +1134,15 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             )
 
             // -------------------------
+            // Abandoned Cart & Recovery
+            // -------------------------
+            .service(
+                web::scope("/abandonment")
+                    .route("/evaluate", web::post().to(ai_evaluate_abandonment))
+                    .route("/webhook", web::post().to(ai_abandonment_webhook))
+            )
+
+            // -------------------------
             // Data & ETL & Exports
             // -------------------------
             .service(
@@ -1143,7 +1186,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                     .route("/approval-nudges", web::post().to(orders_send_approval_nudge))
                     .route("/history", web::post().to(orders_get_history))
                     .route("/{id}/history", web::get().to(orders_get_history))
-                    .route("/{id}/trace", web::get().to(orders_get_trace)) // Replaced hardcoded ORD-123
+                    .route("/{id}/trace", web::get().to(orders_get_trace))
             )
             .service(
                 web::scope("/inventory")
@@ -1326,7 +1369,8 @@ pub mod test_helpers {
         Error = actix_web::Error,
     > {
         test::init_service(
-            App::new().configure(configure_all_routes)
+            App::new().configure(configure)
         )
     }
 }
+

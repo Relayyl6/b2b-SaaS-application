@@ -1,9 +1,9 @@
-use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage};
+use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder};
+use platform::tenant::TenantContext;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 use sqlx::PgPool;
 use utoipa::ToSchema;
-use platform::tenant::TenantContext;
+use uuid::Uuid;
 
 #[derive(Deserialize, ToSchema)]
 pub struct CalculateTaxRequest {
@@ -40,8 +40,12 @@ pub async fn calculate_tax(
     req_body: web::Json<CalculateTaxRequest>,
     req: HttpRequest,
 ) -> Result<impl Responder, actix_web::Error> {
-    let tenant_id = req.extensions().get::<TenantContext>().map(|c| c.tenant_id).unwrap_or_else(Uuid::new_v4);
-    
+    let tenant_id = req
+        .extensions()
+        .get::<TenantContext>()
+        .map(|c| c.tenant_id)
+        .unwrap_or_else(Uuid::new_v4);
+
     // ADVANCED LOGIC 1: B2B Tax Exemption
     if req_body.is_b2b_exempt {
         tracing::info!("B2B Tax Exemption applied for tenant {}", tenant_id);
@@ -75,7 +79,11 @@ pub async fn calculate_tax(
                 let rate = 0.05;
                 let amount = req_body.order_amount * rate;
                 total_tax += amount;
-                applied_rates.push(TaxRate { name: "Default Sales Tax".into(), amount, rate });
+                applied_rates.push(TaxRate {
+                    name: "Default Sales Tax".into(),
+                    amount,
+                    rate,
+                });
             } else {
                 for (name, rate) in jurisdictions {
                     let amount = req_body.order_amount * rate;
@@ -83,25 +91,22 @@ pub async fn calculate_tax(
                     applied_rates.push(TaxRate { name, amount, rate });
                 }
             }
-        },
+        }
         Err(e) => {
             tracing::error!("Failed to query tax jurisdiction rates: {}", e);
             return Ok(HttpResponse::InternalServerError().finish());
         }
     }
-    
+
     let response = TaxResponse {
         total_tax: (total_tax * 100.0).round() / 100.0,
         rates: applied_rates,
         tax_exempt_applied: false,
     };
-    
+
     Ok(HttpResponse::Ok().json(response))
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
-    cfg.service(
-        web::resource("/tax/calculate")
-            .route(web::post().to(calculate_tax))
-    );
+    cfg.service(web::resource("/tax/calculate").route(web::post().to(calculate_tax)));
 }

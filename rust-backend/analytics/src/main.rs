@@ -1,3 +1,4 @@
+use analytics::*;
 // ============================================================================
 // FULLY UPGRADED MAIN.RS - PRODUCTION READY
 // ============================================================================
@@ -15,23 +16,13 @@
 // 10. Proper shutdown signal handling
 //
 
-pub mod errors;
-pub mod events;
-pub mod handlers;
-pub mod routes;
-pub mod models;
-pub mod publisher;
-pub mod tests;
-pub mod worker;
-pub mod recommendations;
-pub mod reporting;
-pub mod cache;
 
-use crate::handlers::{AnalyticsRepo, AIService};
-use crate::publisher::RabbitPublisher;
-use crate::recommendations::RecommendationService;
-use crate::worker::consumer::RabbitConsumer;
-use crate::cache::CacheService;
+
+use handlers::{AnalyticsRepo, AIService};
+use analytics::publisher::RabbitPublisher;
+use analytics::recommendations::RecommendationService;
+use analytics::worker::consumer::RabbitConsumer;
+use analytics::cache::CacheService;
 use actix_web::{web, App, HttpServer, middleware as actix_middleware};
 use dotenvy::dotenv;
 use platform::db_router::DynamicPoolRouter;
@@ -86,20 +77,176 @@ impl ServiceStatus {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(
+    paths(handlers::crm_enhanced::catalog_list_3d_assets,
+        handlers::crm_enhanced::catalog_retry_3d_asset,
+        handlers::crm_enhanced::catalog_cancel_3d_asset_generation,
+        handlers::crm_enhanced::catalog_get_3d_asset_status,
+        handlers::crm_enhanced::catalog_generate_3d_asset,
+        handlers::crm_enhanced::crm_issue_wallet_credit,
+        handlers::crm_enhanced::crm_analyze_csat,
+        handlers::crm_enhanced::crm_trigger_sync,
+        handlers::crm_enhanced::growth_launch_campaign,
+        handlers::crm_enhanced::crm_adjust_net_terms,
         handlers::get_analytics,
         handlers::post_analytics,
         handlers::health,
         handlers::ai_semantic_search,
         handlers::ai_get_dynamic_price,
-        handlers::ai_get_inventory_forecast
+        handlers::ai_get_inventory_forecast,
+        handlers::ai_evaluate_fraud_risk,
+        handlers::ai_get_demand_forecast,
+        handlers::ai_get_churn_risk,
+        handlers::ai_score_image_quality,
+        handlers::ai_get_recommendations,
+        handlers::crm_score_lead,
+        handlers::crm_trigger_cart_recovery,
+        handlers::crm_predict_churn,
+        handlers::catalog_auto_tag_image,
+        handlers::catalog_semantic_search,
+        handlers::catalog_get_cross_sells,
+        handlers::crm_calculate_lead_score,
+        handlers::crm_setup_contract_alert,
+        handlers::catalog_configure_partitioning,
+        handlers::catalog_build_personalized_index,
+        handlers::ai_evaluate_abandonment,
+        handlers::ai_support_triage,
+        handlers::create_support_category,
+        handlers::list_support_categories,
+        handlers::triage_webhook,
+        handlers::get_triage_analytics,
+        crate::handlers::lead_scoring::score_lead,
+        handlers::rfq_handlers::create_rfq,
+        handlers::rfq_handlers::list_rfqs,
+        handlers::rfq_handlers::get_rfq,
+        handlers::rfq_handlers::update_rfq,
+        handlers::rfq_handlers::submit_rfq,
+        handlers::rfq_handlers::approve_rfq,
+        handlers::rfq_handlers::reject_rfq,
+        handlers::rfq_handlers::cancel_rfq,
+        handlers::rfq_handlers::create_quote,
+        handlers::rfq_handlers::submit_quote,
+        handlers::rfq_handlers::accept_quote,
+        handlers::rfq_handlers::get_audit_log,
+        handlers::procurement_handlers::ai_generate_pos
     ),
-    components(schemas(
-        models::AnalyticsRequestBody,
-        models::AnalyticsRequestQuery,
-        models::AiSemanticSearchRequest,
-        models::AiGetDynamicPriceRequest,
-        models::AiGetInventoryForecastRequest
+        components(schemas(
+          crate::generated_models::CrmSetupContractAlertRequest,
+          crate::generated_models::CatalogAutoTagImageRequest,
+          crate::generated_models::AiGetRecommendationsRequest,
+          crate::models::AnalyticsEvent,
+        crate::models::Event,
+        crate::models::AnalyticsRequestQuery,
+        crate::models::AnalyticsRequestBody,
+        crate::handlers::AiSupportTriageRequest,
+        crate::handlers::AiSupportTriageResponse,
+        handlers::missing_models::AttachmentInfo,
+        handlers::missing_models::TriageCustomerHistory,
+        handlers::missing_models::SatisfactionScore,
+        handlers::missing_models::TriageSentimentAnalysis,
+        handlers::missing_models::SentimentAnalysis,
+        handlers::missing_models::SentimentType,
+        handlers::missing_models::SatisfactionLevel,
+        handlers::missing_models::TicketCategory,
+        handlers::missing_models::CategoryCreatedResponse,
+        handlers::missing_models::TriageAnalyticsResponse,
+        handlers::missing_models::TicketProcessedResponse,
+        
+        handlers::missing_models::FraudRiskFactor,
+        handlers::missing_models::CrmCalculateLeadScoreRequest,
+        handlers::missing_models::AiEvaluateFraudRiskRequest,
+        handlers::missing_models::AiGetChurnRiskRequest,
+        handlers::missing_models::ChurnRiskFactor,
+        handlers::missing_models::AiGetRecommendationsResponse,
+        handlers::missing_models::RecommendedProduct,
+        handlers::missing_models::AiGetChurnRiskResponse,
+        handlers::missing_models::ImageIssue,
+        handlers::missing_models::AiScoreImageQualityResponse,
+        handlers::missing_models::HistoricalPoint,
+        handlers::missing_models::AiGetDemandForecastResponse,
+        handlers::missing_models::AiGetDemandForecastRequest,
+        handlers::missing_models::PricingFactor,
+        handlers::missing_models::AiScoreImageQualityRequest,
+        handlers::missing_models::AiGetInventoryForecastResponse,
+        handlers::missing_models::AiGetInventoryForecastRequest,
+        handlers::missing_models::AiEvaluateFraudRiskResponse,
+        handlers::missing_models::AiGetDynamicPriceRequest,
+        handlers::missing_models::AiGetDynamicPriceResponse,
+        handlers::missing_models::AiSemanticSearchRequest,
+        handlers::missing_models::AiSemanticSearchResult,
+        handlers::missing_models::AiSemanticSearchResponse,
+        handlers::missing_models::CatalogGenerate3DAssetRequest,
+        handlers::missing_models::Catalog3DDimensions,
+        handlers::missing_models::CatalogGenerate3DAssetResponse,
+        handlers::missing_models::Catalog3DAssetJobStatusResponse,
+        handlers::missing_models::CatalogConfigurePartitioningRequest,
+        handlers::missing_models::CatalogConfigurePartitioningResponse,
+        handlers::missing_models::CatalogBuildPersonalizedIndexRequest,
+        handlers::missing_models::CatalogBuildPersonalizedIndexResponse,
+        handlers::missing_models::OrderHistoryUserInfo,
+        handlers::missing_models::OrderHistoryEntry,
+        handlers::missing_models::OrderTimelineEntry,
+        handlers::missing_models::LeadScoreComponents,
+        handlers::missing_models::LeadScoreMetrics,
+        handlers::missing_models::CatalogGetCrossSellsRequest,
+        handlers::missing_models::CrossSellItem,
+        handlers::missing_models::RecState,
+        handlers::missing_models::CatalogSearchResultEnhanced,
+        handlers::missing_models::CatalogImageAttributes,
+        handlers::missing_models::CvServiceResponse,
+        handlers::missing_models::CrmChurnFactor,
+        handlers::missing_models::ScoreComponent,
+        handlers::missing_models::JobStatus,
+        handlers::missing_models::CrmPredictChurnRequest,
+        handlers::missing_models::CrmTriggerCartRecoveryRequest,
+        handlers::missing_models::CrmTriggerCartRecoveryResponse,
+        handlers::missing_models::CrmPredictChurnResponse,
+        handlers::missing_models::CrmAggregateChurnResponse,
+        handlers::missing_models::CrmLeadScoreResponse,
+        handlers::missing_models::CrmSetupContractAlertResponse,
+        handlers::missing_models::CrmAdjustNetTermsRequest,
+        handlers::missing_models::CrmAdjustNetTermsResponse,
+        crate::handlers::lead_scoring::ScoreLeadRequest,
+        crate::handlers::lead_scoring::ScoreLeadResponse,
+        crate::handlers::lead_scoring::ScoringFactors,
+        handlers::missing_models::GrowthLaunchCampaignRequest,
+        handlers::missing_models::GrowthLaunchCampaignResponse,
+        handlers::missing_models::CrmTriggerSyncRequest,
+        handlers::missing_models::CrmTriggerSyncResponse,
+        handlers::missing_models::DateRangeFilter,
+        handlers::missing_models::CrmAnalyzeCsatRequest,
+        handlers::missing_models::CsatDistribution,
+        handlers::missing_models::MonthlyCsat,
+        handlers::missing_models::CsatTrends,
+        handlers::missing_models::SentimentAnalysis,
+        handlers::missing_models::CrmAnalyzeCsatResponse,
+        handlers::missing_models::CrmIssueWalletCreditRequest,
+        handlers::missing_models::CrmIssueWalletCreditResponse,
+        handlers::missing_models::AiEvaluateAbandonmentRequest,
+        handlers::missing_models::AiEvaluateAbandonmentResponse,
+        handlers::missing_models::AbandonmentAction,
+        handlers::missing_models::ActionDetails,
+        handlers::missing_models::OfferDetails,
+        // RFQ Structs
+        handlers::missing_models::CreateRfqRequest,
+        handlers::missing_models::CreateRfqLineItemRequest,
+        handlers::missing_models::UpdateRfqRequest,
+        handlers::missing_models::SubmitReasonRequest,
+        handlers::missing_models::RfqListQuery,
+        handlers::missing_models::CreateQuoteRequest,
+        handlers::missing_models::CreateQuoteItemRequest,
+        handlers::missing_models::RfqRequest,
+        handlers::missing_models::RfqLineItem,
+        handlers::missing_models::RfqQuote,
+        handlers::missing_models::RfqQuoteItem,
+        handlers::missing_models::RfqAuditLog,
+        // Procurement Structs
+        handlers::missing_models::GeneratePosRequest,
+        handlers::missing_models::GeneratePosResponse,
+        handlers::missing_models::AiGeneratedPo,
+        // Semantic Search Structs
+        handlers::missing_models::SemanticSearchRequest,
+        handlers::missing_models::SemanticSearchResponse,
+        handlers::missing_models::SemanticSearchResult
     ))
 )]
 struct ApiDoc;
@@ -133,8 +280,7 @@ impl AppState {
         };
 
         // Check Redis
-        status.redis = match redis::cmd("PING")
-            .query_async::<_, String>(&mut self.redis_client.get_connection())
+        status.redis = match redis::cmd("PING").query_async::<_, String>(&mut self.redis_client.get_multiplexed_async_connection().await.unwrap()).await
         {
             Ok(_) => ServiceHealth::Healthy,
             Err(e) => {
@@ -143,7 +289,7 @@ impl AppState {
             }
         };
 
-        *self.status.write().await = status;
+        *self.status.write().await = status.clone();
         status
     }
 }
@@ -243,13 +389,14 @@ async fn initialize_services(config: &Config) -> Result<AppState, Box<dyn std::e
     sqlx::migrate!("./migrations").run(&pool).await?;
     info!("Database ready");
 
+
     // 2. Redis Client (CRITICAL)
     info!("Connecting to Redis...");
     let redis_client = RedisClient::open(config.redis_url.as_str())?;
     
     // Verify Redis connectivity
     redis::cmd("PING")
-        .query_async::<_, String>(&mut redis_client.get_async_connection().await?)
+        .query_async::<_, String>(&mut redis_client.get_multiplexed_async_connection().await?)
         .await?;
     info!("Redis ready");
 
@@ -315,7 +462,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
         tokio::spawn(async move {
             info!("RabbitConsumer starting...");
             loop {
-                match consumer.run(pool.as_ref(), redis.as_ref().clone()).await {
+                match consumer.run(pool.as_ref(), &actix_web::web::Data::from(redis.clone())).await {
                     Ok(_) => {
                         info!("RabbitConsumer completed successfully");
                         break;
@@ -342,7 +489,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
         tokio::spawn(async move {
             info!("RedisConsumer starting...");
             loop {
-                match crate::worker::redis_consumer::run_redis_consumer(
+                match analytics::worker::redis_consumer::run_redis_consumer(
                     pool.as_ref().clone(),
                     web::Data::from(redis.clone()),
                 )
@@ -380,7 +527,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
                         s.rabbit = ServiceHealth::Healthy;
                     }
 
-                    crate::worker::forecasting::run_forecaster(
+                    analytics::worker::forecasting::run_forecaster(
                         pool.as_ref().clone(),
                         publisher,
                     ).await;
@@ -425,12 +572,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
 // ============================================================================
 
 async fn shutdown_signal() {
-    let sigterm = async {
-        signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler")
-            .recv()
-            .await
-    };
+    let sigterm = async { std::future::pending::<()>().await };
 
     let sigint = async {
         signal::ctrl_c().await
@@ -449,6 +591,12 @@ async fn shutdown_signal() {
 #[tokio::main]
 #[instrument]
 async fn main() -> std::io::Result<()> {
+    if std::env::var("DUMP_OPENAPI").is_ok() {
+        let spec = ApiDoc::openapi().to_pretty_json().unwrap();
+        std::fs::write("../sdk/openapi.json", spec).unwrap();
+        std::process::exit(0);
+    }
+
     // =========================================================================
     // Setup Tracing
     // =========================================================================
@@ -485,6 +633,34 @@ async fn main() -> std::io::Result<()> {
 
     let app_state_web = web::Data::new(app_state.clone());
 
+    // Build SupportTriageService once here in main() scope using the
+    // already-initialised pool, then wrap in Arc for the server closure.
+    let ml_endpoint = env::var("ML_ENDPOINT")
+        .unwrap_or_else(|_| "http://localhost:8000".to_string());
+    let notification_endpoint = env::var("NOTIFICATION_ENDPOINT")
+        .unwrap_or_else(|_| "http://localhost:8001".to_string());
+    let triage_svc = crate::handlers::SupportTriageService::new(
+        app_state.pool.as_ref().clone(),
+        ml_endpoint,
+        notification_endpoint,
+    );
+    triage_svc.initialize().await
+        .map_err(|e| std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("Support triage warm-up failed: {:?}", e),
+        ))?;
+    let support_triage_svc = Arc::new(triage_svc);
+
+    // Bug 9 fix: RfqService is built ONCE here and shared via web::Data.
+    // Previously it was being constructed inside each request handler,
+    // which meant the in-memory CacheService was thrown away on every request.
+    let rfq_service = web::Data::new(
+        handlers::rfq_handlers::RfqService::new(
+            app_state.pool.as_ref().clone(),
+            app_state.redis_client.as_ref().clone(),
+        )
+    );
+
     // =========================================================================
     // Spawn Background Workers
     // =========================================================================
@@ -512,6 +688,9 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(app_state_web.ai_service.as_ref().clone()))
             .app_data(web::Data::new(app_state_web.recommendation_service.as_ref().clone()))
             .app_data(web::Data::new(app_state_web.analytics_repo.as_ref().clone()))
+            .app_data(web::Data::new(app_state_web.redis_client.as_ref().clone()))
+            .app_data(web::Data::from(support_triage_svc.clone()))
+            .app_data(rfq_service.clone())
             .service(
                 SwaggerUi::new("/swagger-ui/{_:.*}")
                     .url("/api-docs/openapi.json", ApiDoc::openapi()),
@@ -520,9 +699,10 @@ async fn main() -> std::io::Result<()> {
             .configure(reporting::configure)
             .configure(recommendations::configure)
             .configure(generated_routes::configure)
+            .configure(handlers::rfq_handlers::configure_rfq_routes)
             .route(
                 "/health",
-                web::get().to(handlers::health_check),
+                web::get().to(health_check),
             )
     })
     .bind(format!("0.0.0.0:{}", config.service_port))?

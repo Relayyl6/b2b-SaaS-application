@@ -1,5 +1,6 @@
 use actix_web::web;
 use crate::handlers::*;
+use crate::handlers::lead_scoring::score_lead;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/metrics", web::get().to(platform::metrics::metrics_handler));

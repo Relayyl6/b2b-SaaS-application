@@ -1,0 +1,216 @@
+version: '3.8'
+
+services:
+  # ---------------------------------------------------------
+  # 1. CORE INFRASTRUCTURE
+  # ---------------------------------------------------------
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: commerce_user
+      POSTGRES_PASSWORD: commerce_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-dbs.sql:/docker-entrypoint-initdb.d/init-dbs.sql
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  # ---------------------------------------------------------
+  # 2. API GATEWAY (The Ingress Layer)
+  # ---------------------------------------------------------
+  api-gateway:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_api_gateway
+      - ORDER_SERVICE_URL=http://order-service:8081
+      - INVENTORY_SERVICE_URL=http://inventory-management:8082
+      - ANALYTICS_SERVICE_URL=http://analytics:8080
+      - PAYMENTS_SERVICE_URL=http://payments:8084
+      - PRODUCT_SERVICE_URL=http://product-catalog:8085
+      - LOGISTICS_SERVICE_URL=http://logistics:8086
+      - SUPPLIER_SERVICE_URL=http://supplier-management:8087
+      - NOTIFICATIONS_SERVICE_URL=http://notifications:8088
+      - USER_SERVICE_URL=http://user-management:8089
+      - TENANT_SERVICE_URL=http://tenant-management:8090
+    depends_on:
+      - postgres
+      - redis
+
+  # ---------------------------------------------------------
+  # 3. DOMAIN MICROSERVICES
+  # ---------------------------------------------------------
+  order-service:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: order-service
+    ports:
+      - "8081:8081"
+    environment:
+      - SERVICE_PORT=8081
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_order_service
+    depends_on:
+      - postgres
+      - redis
+
+  inventory-management:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: inventory-service
+    ports:
+      - "8082:8082"
+    environment:
+      - SERVICE_PORT=8082
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_inventory_service
+    depends_on:
+      - postgres
+      - redis
+      
+  analytics:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: analytics
+    ports:
+      - "8080:8080"
+    environment:
+      - SERVICE_PORT=8080
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_analytics
+    depends_on:
+      - postgres
+      - redis
+
+  payments:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: payments
+    ports:
+      - "8084:8084"
+    environment:
+      - SERVICE_PORT=8084
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_payments
+    depends_on:
+      - postgres
+      - redis
+
+  product-catalog:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: product-catalog
+    ports:
+      - "8085:8085"
+    environment:
+      - SERVICE_PORT=8085
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_product_catalog
+    depends_on:
+      - postgres
+      - redis
+
+  logistics:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: logistics
+    ports:
+      - "8086:8086"
+    environment:
+      - SERVICE_PORT=8086
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_logistics
+    depends_on:
+      - postgres
+      - redis
+
+  supplier-management:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: supplier-management
+    ports:
+      - "8087:8087"
+    environment:
+      - SERVICE_PORT=8087
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_supplier_management
+    depends_on:
+      - postgres
+      - redis
+
+  notifications:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: notifications
+    ports:
+      - "8088:8088"
+    environment:
+      - SERVICE_PORT=8088
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_notifications
+    depends_on:
+      - postgres
+      - redis
+
+  user-management:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: user-management
+    ports:
+      - "8089:8089"
+    environment:
+      - SERVICE_PORT=8089
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_user_management
+    depends_on:
+      - postgres
+      - redis
+
+  tenant-management:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: tenant-management
+    ports:
+      - "8090:8090"
+    environment:
+      - SERVICE_PORT=8090
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgres://commerce_user:commerce_secret@postgres:5432/commerce_tenant_management
+    depends_on:
+      - postgres
+      - redis
+
+volumes:
+  pgdata:

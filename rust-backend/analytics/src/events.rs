@@ -83,20 +83,3 @@ impl EventPublisher {
         Ok(())
     }
 }
-
-
-// Restored functions from before boilerplate rewrite
-pub async fn metric_table_map() -> std::collections::HashMap<&'static str, &'static str> {
-    let mut map = std::collections::HashMap::new();
-    map.insert("revenue", "revenue_metrics");
-    map.insert("signups", "user_metrics");
-    map
-}
-
-pub fn allowed_group_by(_metric: &str) -> Vec<&'static str> {
-    vec!["tenant_id", "product_id", "supplier_id", "user_id", "device_type", "country", "campaign_source"]
-}
-
-pub fn parse_window_to_interval(_window: &str) -> Option<&'static str> {
-    Some("1 day")
-}

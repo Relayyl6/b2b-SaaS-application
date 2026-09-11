@@ -1,28 +1,35 @@
+use std::sync::Arc;
 use uuid::Uuid;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use serde::{Serialize, Deserialize};
+use utoipa::ToSchema;
 
-#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct FraudRiskFactor {
     pub factor: String,
     pub severity: f64,
     pub description: String,
     pub recommendation: String,
 }
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
+pub struct CrmCalculateLeadScoreRequest {
+    pub account_id: String,
+    pub user_id: String,
+    pub recalculate: bool,
+}
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiEvaluateFraudRiskRequest {
     pub order_id: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetChurnRiskRequest {
     pub company_id: String,
     pub time_window_days: Option<i32>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct ChurnRiskFactor {
     pub factor: String,
     pub impact: f64,
@@ -30,9 +37,7 @@ pub struct ChurnRiskFactor {
     pub action_items: Vec<String>,
 }
 
-
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetRecommendationsResponse {
     pub product_id: String,
     pub recommendations: Vec<RecommendedProduct>,
@@ -43,7 +48,7 @@ pub struct AiGetRecommendationsResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct RecommendedProduct {
     pub product_id: String,
     pub name: String,
@@ -56,7 +61,7 @@ pub struct RecommendedProduct {
 
 
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetChurnRiskResponse {
     pub company_id: String,
     pub churn_probability: f64,
@@ -69,7 +74,7 @@ pub struct AiGetChurnRiskResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct ImageIssue {
     pub issue_type: String,
     pub severity: String,
@@ -77,7 +82,7 @@ pub struct ImageIssue {
     pub suggestion: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiScoreImageQualityResponse {
     pub image_url: String,
     pub quality_score: f64,
@@ -88,14 +93,14 @@ pub struct AiScoreImageQualityResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct HistoricalPoint {
     pub date: DateTime<Utc>,
     pub value: f64,
     pub revenue: Option<f64>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetDemandForecastResponse {
     pub category_id: Uuid,
     pub projected_sales: f64,
@@ -111,7 +116,7 @@ pub struct AiGetDemandForecastResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetDemandForecastRequest {
     pub category_id: Option<String>,
     pub product_id: Option<String>,
@@ -121,7 +126,7 @@ pub struct AiGetDemandForecastRequest {
     pub include_history: Option<bool>,
 }  
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct PricingFactor {
     pub name: String,
     pub value: f64,
@@ -129,13 +134,13 @@ pub struct PricingFactor {
     pub weight: f64,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiScoreImageQualityRequest {
     pub image_url: String,
     pub image_type: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetInventoryForecastResponse {
     pub sku: String,
     pub product_id: Option<String>,
@@ -150,7 +155,7 @@ pub struct AiGetInventoryForecastResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetInventoryForecastRequest {
     pub sku: String,
     pub product_id: Option<String>,
@@ -159,7 +164,7 @@ pub struct AiGetInventoryForecastRequest {
     pub include_reorder_points: Option<bool>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiEvaluateFraudRiskResponse {
     pub order_id: String,
     pub fraud_score: f64,
@@ -173,7 +178,7 @@ pub struct AiEvaluateFraudRiskResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetDynamicPriceRequest {
     pub product_id: String,
     pub customer_id: Option<String>,
@@ -184,7 +189,7 @@ pub struct AiGetDynamicPriceRequest {
     pub quantity: Option<i64>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiGetDynamicPriceResponse {
     pub product_id: String,
     pub recommended_price: f64,
@@ -199,7 +204,7 @@ pub struct AiGetDynamicPriceResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiSemanticSearchRequest {
     pub query: String,
     pub limit: Option<i32>,
@@ -209,7 +214,7 @@ pub struct AiSemanticSearchRequest {
     pub filters: Option<HashMap<String, String>>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiSemanticSearchResult {
     pub product_id: String,
     pub name: String,
@@ -220,7 +225,7 @@ pub struct AiSemanticSearchResult {
     pub metadata: Option<serde_json::Value>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct AiSemanticSearchResponse {
     pub results: Vec<AiSemanticSearchResult>,
     pub total: i64,
@@ -230,7 +235,7 @@ pub struct AiSemanticSearchResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogGenerate3DAssetRequest {
     pub product_id: String,
     pub asset_type: Option<String>,
@@ -243,7 +248,7 @@ pub struct CatalogGenerate3DAssetRequest {
     pub priority: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct Catalog3DDimensions {
     pub width: f64,
     pub height: f64,
@@ -251,7 +256,7 @@ pub struct Catalog3DDimensions {
     pub unit: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogGenerate3DAssetResponse {
     pub job_id: String,
     pub product_id: String,
@@ -267,7 +272,7 @@ pub struct CatalogGenerate3DAssetResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct Catalog3DAssetJobStatusResponse {
     pub job_id: String,
     pub product_id: String,
@@ -285,7 +290,7 @@ pub struct Catalog3DAssetJobStatusResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogConfigurePartitioningRequest {
     pub tenant_id: String,
     pub strategy: String,
@@ -295,7 +300,7 @@ pub struct CatalogConfigurePartitioningRequest {
     pub retention_days: Option<i32>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogConfigurePartitioningResponse {
     pub status: String,
     pub job_id: String,
@@ -305,7 +310,7 @@ pub struct CatalogConfigurePartitioningResponse {
     pub generated_at: DateTime<Utc>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogBuildPersonalizedIndexRequest {
     pub buyer_group: String,
     pub tenant_id: String,
@@ -314,7 +319,7 @@ pub struct CatalogBuildPersonalizedIndexRequest {
     pub max_items: Option<i32>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogBuildPersonalizedIndexResponse {
     pub index_id: String,
     pub buyer_group: String,
@@ -325,14 +330,14 @@ pub struct CatalogBuildPersonalizedIndexResponse {
     pub generated_at: DateTime<Utc>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct OrderHistoryUserInfo {
     pub user_id: String,
     pub name: Option<String>,
     pub email: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct OrderHistoryEntry {
     pub event: String,
     pub timestamp: DateTime<Utc>,
@@ -342,13 +347,13 @@ pub struct OrderHistoryEntry {
     pub user_agent: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct OrderTimelineEntry {
     pub timestamp: DateTime<Utc>,
     pub event: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct LeadScoreComponents {
     pub order_volume: f64,
     pub spending: f64,
@@ -359,7 +364,7 @@ pub struct LeadScoreComponents {
     pub loyalty: f64,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct LeadScoreMetrics {
     pub total_orders: i64,
     pub total_spent: i64,
@@ -371,7 +376,7 @@ pub struct LeadScoreMetrics {
 
 
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogGetCrossSellsRequest {
     pub product_id: String,
     pub limit: Option<i32>,
@@ -381,7 +386,7 @@ pub struct CatalogGetCrossSellsRequest {
 
 
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CrossSellItem {
     pub product_id: String,
     pub name: String,
@@ -393,7 +398,7 @@ pub struct CrossSellItem {
 }
 
 // Memory-efficient state tracker for scoring
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct RecState {
     pub score: f64,
     pub is_product_based: bool,
@@ -405,7 +410,7 @@ pub struct RecState {
 
 
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogSearchResultEnhanced {
     pub product_id: String,
     pub name: String,
@@ -422,7 +427,7 @@ pub struct CatalogSearchResultEnhanced {
 
 
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CatalogImageAttributes {
     pub material: String,
     pub r#type: String,
@@ -434,7 +439,7 @@ pub struct CatalogImageAttributes {
 }
 
 // ENTERPRISE UPGRADE 1: Strongly typed internal DTO for the external CV service
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CvServiceResponse {
     #[serde(default = "default_unknown")]
     pub category: String,
@@ -455,7 +460,7 @@ pub struct CvServiceResponse {
 
 fn default_unknown() -> String { "unknown".to_string() }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CrmChurnFactor {
     pub factor: String,
     pub impact: f64,
@@ -463,7 +468,7 @@ pub struct CrmChurnFactor {
     pub action_items: Vec<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct ScoreComponent {
     pub name: String,
     pub score: f64,
@@ -471,7 +476,7 @@ pub struct ScoreComponent {
     pub description: String,
     pub improvement_tips: Vec<String>,
 }
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub enum JobStatus {
     #[default]
     Queued,
@@ -481,14 +486,14 @@ pub enum JobStatus {
     Failed,
     Cancelled,
 }
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CrmPredictChurnRequest {
     pub customer_id: Option<Uuid>,
     pub account_id: String,
     pub time_window_days: Option<i32>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CrmTriggerCartRecoveryRequest {
     pub cart_id: String,
     pub customer_id: String,
@@ -496,7 +501,7 @@ pub struct CrmTriggerCartRecoveryRequest {
     pub discount_percentage: Option<f64>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CrmTriggerCartRecoveryResponse {
     pub id: String,
     pub status: String,
@@ -505,7 +510,7 @@ pub struct CrmTriggerCartRecoveryResponse {
     pub estimated_value: Option<f64>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CrmPredictChurnResponse {
     pub customer_id: String,
     pub churn_probability: f64,
@@ -516,7 +521,7 @@ pub struct CrmPredictChurnResponse {
     pub generated_at: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CrmAggregateChurnResponse {
     pub total_customers: i64,
     pub active_customers: i64,
@@ -527,7 +532,7 @@ pub struct CrmAggregateChurnResponse {
     pub generated_at: DateTime<Utc>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CrmLeadScoreResponse {
     pub customer_id: String,
     pub score: f64,
@@ -540,7 +545,7 @@ pub struct CrmLeadScoreResponse {
     pub cached: bool,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, ToSchema)]
 pub struct CrmSetupContractAlertResponse {
     pub alert_id: String,
     pub contract_id: String,
@@ -552,7 +557,7 @@ pub struct CrmSetupContractAlertResponse {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CrmAdjustNetTermsRequest {
     pub customer_id: String,
     pub current_terms: i32,
@@ -562,7 +567,7 @@ pub struct CrmAdjustNetTermsRequest {
     pub supporting_docs: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CrmAdjustNetTermsResponse {
     pub id: String,
     pub customer_id: String,
@@ -575,7 +580,7 @@ pub struct CrmAdjustNetTermsResponse {
 }
 
 // --- Growth Campaigns ---
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct GrowthLaunchCampaignRequest {
     pub campaign_name: String,
     pub campaign_type: String,
@@ -588,7 +593,7 @@ pub struct GrowthLaunchCampaignRequest {
     pub goals: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct GrowthLaunchCampaignResponse {
     pub id: String,
     pub campaign_name: String,
@@ -602,7 +607,7 @@ pub struct GrowthLaunchCampaignResponse {
 }
 
 // --- CRM Synchronization ---
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CrmTriggerSyncRequest {
     pub sync_type: String,
     pub full_sync: Option<bool>,
@@ -611,7 +616,7 @@ pub struct CrmTriggerSyncRequest {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CrmTriggerSyncResponse {
     pub id: String,
     pub sync_type: String,
@@ -624,20 +629,20 @@ pub struct CrmTriggerSyncResponse {
 }
 
 // --- CSAT Analytics ---
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Clone, ToSchema)]
 pub struct DateRangeFilter {
     pub start_date: DateTime<Utc>,
     pub end_date: DateTime<Utc>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CrmAnalyzeCsatRequest {
     pub customer_id: Option<String>,
     pub include_trends: Option<bool>,
     pub date_range: Option<DateRangeFilter>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct CsatDistribution {
     pub excellent: i64,
     pub good: i64,
@@ -646,21 +651,21 @@ pub struct CsatDistribution {
     pub terrible: i64,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct MonthlyCsat {
     pub month: String,
     pub average_score: f64,
     pub survey_count: i64,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct CsatTrends {
     pub monthly: Vec<MonthlyCsat>,
     pub direction: String,
     pub change_percentage: f64,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct SentimentAnalysis {
     pub positive: f64,
     pub neutral: f64,
@@ -668,7 +673,7 @@ pub struct SentimentAnalysis {
     pub key_topics: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct CrmAnalyzeCsatResponse {
     pub id: String,
     pub customer_id: Option<String>,
@@ -682,7 +687,7 @@ pub struct CrmAnalyzeCsatResponse {
 }
 
 // --- Wallet Credit Requests ---
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CrmIssueWalletCreditRequest {
     pub customer_id: String,
     pub amount: f64,
@@ -692,7 +697,7 @@ pub struct CrmIssueWalletCreditRequest {
     pub reference: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CrmIssueWalletCreditResponse {
     pub id: String,
     pub customer_id: String,
@@ -702,4 +707,654 @@ pub struct CrmIssueWalletCreditResponse {
     pub balance_after: f64,
     pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct AbandonmentContext {
+    pub tenant_id: Uuid,
+    pub cart_id: Uuid,
+    pub cart: CartDetails,
+    pub customer: Option<CustomerDetails>,
+    pub cart_items: Vec<CartItemFull>,
+    pub abandonment_history: AbandonmentHistory,
+    pub inventory_status: HashMap<String, InventoryStatus>,
+    pub competitor_pricing: HashMap<String, f64>,
+    pub cart_value: f64,
+    pub item_count: i32,
+    pub abandoned_at: DateTime<Utc>,
+    pub urgency_score: f64,
+    pub segment: String,
+    pub recovery_probability: f64,
+    pub customer_id: Option<String>,
+    pub session_id: Option<String>,
+    pub device_type: Option<String>,
+    pub utm_source: Option<String>,
+    pub previous_visits: i32,
+    pub abandoned_at_request: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CartDetails {
+    pub id: Uuid,
+    pub customer_id: Option<Uuid>,
+    pub total_amount: f64,
+    pub currency: String,
+    pub item_count: i32,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub abandoned_at: Option<DateTime<Utc>>,
+    pub recovery_attempts: i32,
+    pub last_recovery_attempt: Option<DateTime<Utc>>,
+}
+
+// NOTE: ClassificationService holds Arc<RwLock<...>> and CacheService which
+// are NOT serializable. Removed Serialize/Deserialize/ToSchema — these are
+// runtime services, not data-transfer objects.
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CustomerDetails {
+    pub id: Uuid,
+    pub email: String,
+    pub phone: Option<String>,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub total_orders: i32,
+    pub total_spent: f64,
+    pub avg_order_value: f64,
+    pub abandoned_carts: i32,
+    pub recovered_carts: i32,
+    pub last_order_date: Option<DateTime<Utc>>,
+    pub communication_preferences: Option<Vec<String>>,
+    pub segments: Option<Vec<String>>,
+    pub loyalty_tier: Option<String>,
+    pub account_status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CartItemFull {
+    pub product_id: Uuid,
+    pub sku: String,
+    pub name: Option<String>,
+    pub quantity: i32,
+    pub price: f64,
+    pub discount_applied: Option<f64>,
+    pub category_id: Option<Uuid>,
+    pub category_name: Option<String>,
+    pub in_stock: Option<bool>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct AbandonmentHistory {
+    pub total_abandonments: i64,
+    pub recovered_count: i64,
+    pub avg_recovery_time: Option<f64>,
+    pub avg_cart_value: Option<f64>,
+    pub last_abandonment: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct InventoryStatus {
+    pub stock: i32,
+    pub reserved: i32,
+    pub reorder_level: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MLEvaluation {
+    pub action: AbandonmentAction,
+    pub confidence: f64,
+    pub action_probabilities: HashMap<String, f64>,
+    pub model_version: String,
+    pub features_used: HashMap<String, f64>,
+    pub recommendation_score: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ActionDecision {
+    pub action: AbandonmentAction,
+    pub details: ActionDetails,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct AiEvaluateAbandonmentRequest {
+    pub cart_id: String,
+    pub customer_id: Option<String>,
+    pub session_id: Option<String>,
+    pub abandoned_at: Option<DateTime<Utc>>,
+    pub cart_value: Option<f64>,
+    pub item_count: Option<i32>,
+    pub customer_email: Option<String>,
+    pub customer_phone: Option<String>,
+    pub device_type: Option<String>,
+    pub utm_source: Option<String>,
+    pub previous_visits: Option<i32>,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct AiEvaluateAbandonmentRequestFull {
+    pub cart_id: String,
+    pub customer_id: Option<String>,
+    pub session_id: Option<String>,
+    pub abandoned_at: Option<DateTime<Utc>>,
+    pub cart_value: Option<f64>,
+    pub item_count: Option<i32>,
+    pub customer_email: Option<String>,
+    pub customer_phone: Option<String>,
+    pub device_type: Option<String>,
+    pub utm_source: Option<String>,
+    pub previous_visits: Option<i32>,
+    pub cart_items: Option<Vec<CartItem>>,
+    pub customer_history: Option<CustomerHistory>,
+    pub preferences: Option<CustomerPreferences>,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct CartItem {
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub quantity: i32,
+    pub price: f64,
+    pub category: Option<String>,
+    pub in_stock: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct CustomerHistory {
+    pub total_orders: i32,
+    pub total_spent: f64,
+    pub avg_order_value: f64,
+    pub last_order_date: Option<DateTime<Utc>>,
+    pub abandoned_carts: i32,
+    pub recovered_carts: i32,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct CustomerPreferences {
+    pub communication_channels: Vec<String>,
+    pub preferred_discount_type: Option<String>,
+    pub opt_out_email: bool,
+    pub opt_out_sms: bool,
+    pub preferred_language: Option<String>,
+    pub timezone: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct AiEvaluateAbandonmentResponse {
+    pub action: AbandonmentAction,
+    pub action_details: ActionDetails,
+    pub confidence: f64,
+    pub model_version: String,
+    pub generated_at: DateTime<Utc>,
+    pub cached: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+pub enum AbandonmentAction {
+    Email,
+    Sms,
+    PushNotification,
+    InAppNotification,
+    NoAction,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ActionDetails {
+    pub delay_minutes: i32,
+    pub discount_code: Option<String>,
+    pub discount_percentage: Option<f64>,
+    pub message_template: String,
+    pub channel: String,
+    pub priority: String,
+    pub expires_at: DateTime<Utc>,
+    pub offer_details: Option<OfferDetails>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct OfferDetails {
+    pub offer_type: String,
+    pub description: String,
+    pub terms: String,
+    pub valid_until: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TicketRoutedEvent {
+    pub event_type: String,
+    pub tenant_id: String,
+    pub ticket_id: String,
+    pub category: String,
+    pub priority: String,
+    pub assigned_team: String,
+    pub sentiment_score: f64,
+    pub satisfaction_score: f64,
+    pub confidence: f64,
+    pub timestamp: DateTime<Utc>,
+    pub processing_time_ms: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TicketProcessedResponse {
+    pub status: String,
+    pub ticket_id: String,
+    pub category: String,
+    pub priority: String,
+    pub sentiment: String,
+    pub satisfaction: String,
+    pub assigned_team: String,
+    pub processed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TicketRoutingParams {
+    pub category: String,
+    pub priority: String,
+    pub team: String,
+    pub confidence: f64,
+    pub sentiment_score: f64,
+    pub satisfaction_score: f64,
+    pub processing_time_ms: i64,
+}
+
+#[derive(Clone)]
+
+pub struct ClassificationService {
+    pub model: Arc<tokio::sync::RwLock<Option<ClassificationModel>>>,
+    pub cache: crate::cache::CacheService,
+    pub endpoint: String,
+}
+
+// ClassificationModel only holds plain-data fields — no derives needed for
+// serde since it is never round-tripped as JSON; it is built at startup only.
+#[derive(Clone)]
+pub struct ClassificationModel {
+    pub categories: Vec<TicketCategory>,
+    pub embeddings: std::collections::HashMap<String, Vec<f32>>,
+}
+
+// NOTE: SatisfactionScoreService holds CacheService — NOT serializable.
+#[derive(Clone)]
+pub struct SatisfactionScoreService {
+    pub cache: crate::cache::CacheService,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, ToSchema)]
+pub enum SentimentType {
+    #[serde(rename = "very_negative")]
+    VeryNegative,
+    #[serde(rename = "negative")]
+    Negative,
+    #[serde(rename = "neutral")]
+    Neutral,
+    #[serde(rename = "positive")]
+    Positive,
+    #[serde(rename = "very_positive")]
+    VeryPositive,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, ToSchema)]
+pub enum SatisfactionLevel {
+    #[serde(rename = "very_low")]
+    VeryLow,
+    #[serde(rename = "low")]
+    Low,
+    #[serde(rename = "neutral")]
+    Neutral,
+    #[serde(rename = "high")]
+    High,
+    #[serde(rename = "very_high")]
+    VeryHigh,
+}
+
+// ============================================================================
+// Request/Response DTOs
+// ============================================================================
+
+#[derive(Debug, Deserialize, Serialize, ToSchema, Clone)]
+pub struct AiSupportTriageRequest {
+    pub ticket_body: String,
+    pub ticket_id: Option<String>,
+    pub customer_id: Option<String>,
+    pub source: Option<String>,
+    pub language: Option<String>,
+    pub attachments: Option<Vec<AttachmentInfo>>,
+    pub customer_history: Option<TriageCustomerHistory>,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema, Clone)]
+pub struct TriageCustomerHistory {
+    pub previous_tickets: i32,
+    pub avg_satisfaction: f64,
+    pub is_vip: bool,
+    pub is_new: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema, Clone)]
+pub struct AttachmentInfo {
+    pub filename: String,
+    pub file_type: String,
+    pub size: i64,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema, Clone)]
+pub struct TriageSentimentAnalysis {
+    pub sentiment_type: SentimentType,
+    pub sentiment_score: f64,
+    pub confidence: f64,
+    pub key_emotions: Vec<String>,
+    pub urgent_keywords: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema, Clone)]
+pub struct SatisfactionScore {
+    pub satisfaction_level: SatisfactionLevel,
+    pub score: f64,
+    pub factors: HashMap<String, f64>,
+    pub trend: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema, Clone)]
+pub struct AiSupportTriageResponse {
+    pub ticket_id: String,
+    pub category: String,
+    pub sub_category: Option<String>,
+    pub priority: String,
+    pub assigned_team: String,
+    pub assigned_agent: Option<String>,
+    pub confidence: f64,
+    pub suggested_response: Option<String>,
+    pub sla_deadline: DateTime<Utc>,
+    pub matched_keywords: Vec<String>,
+    pub sentiment_analysis: TriageSentimentAnalysis,
+    pub satisfaction_score: SatisfactionScore,
+    pub model_version: String,
+    pub generated_at: DateTime<Utc>,
+    pub processing_time_ms: u128,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema, Clone, sqlx::FromRow)]
+pub struct TicketCategory {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub sub_categories: Vec<String>,
+    pub assigned_team: String,
+    pub priority: String,
+    pub keywords: Vec<String>,
+    pub sla_hours: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TriageAnalyticsResponse {
+    pub period: String,
+    pub total_tickets: i64,
+    pub avg_sentiment_score: f64,
+    pub avg_satisfaction_score: f64,
+    pub category_distribution: HashMap<String, i64>,
+    pub sentiment_distribution: HashMap<String, i64>,
+    pub satisfaction_distribution: HashMap<String, i64>,
+    pub priority_distribution: HashMap<String, i64>,
+    pub avg_processing_time_ms: f64,
+}
+
+// NOTE: SentimentAnalysisService holds CacheService — NOT serializable.
+#[derive(Clone)]
+pub struct SentimentAnalysisService {
+    pub cache: crate::cache::CacheService,
+    pub endpoint: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct CategoryCreatedResponse {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub message: String,
+}
+
+// ============================================================================
+// RFQ (Request for Quotation) — Request/Response DTOs
+// All structs used by rfq_handlers.rs. Must carry sqlx::FromRow for DB types.
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct CreateRfqRequest {
+    pub account_id: Option<Uuid>,
+    pub target_date: Option<DateTime<Utc>>,
+    pub required_delivery_date: Option<DateTime<Utc>>,
+    pub line_items: Vec<CreateRfqLineItemRequest>,
+    pub currency: String,
+    pub shipping_address: Option<serde_json::Value>,
+    pub billing_address: Option<serde_json::Value>,
+    pub payment_terms: Option<String>,
+    pub delivery_terms: Option<String>,
+    pub notes: Option<String>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct CreateRfqLineItemRequest {
+    pub product_id: Option<Uuid>,
+    pub sku: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub quantity: i32,
+    pub unit_price_cents: i64,
+    pub tax_rate: Option<f64>,
+    pub discount_percentage: Option<f64>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct UpdateRfqRequest {
+    pub account_id: Option<Uuid>,
+    pub target_date: Option<DateTime<Utc>>,
+    pub notes: Option<String>,
+    pub payment_terms: Option<String>,
+    pub delivery_terms: Option<String>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct SubmitReasonRequest {
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct RfqListQuery {
+    pub account_id: Option<Uuid>,
+    pub status: Option<String>,
+    pub from_date: Option<DateTime<Utc>>,
+    pub to_date: Option<DateTime<Utc>>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct CreateQuoteRequest {
+    pub vendor_id: Option<Uuid>,
+    pub valid_until: Option<DateTime<Utc>>,
+    pub payment_terms: Option<String>,
+    pub delivery_date: Option<DateTime<Utc>>,
+    pub notes: Option<String>,
+    pub items: Vec<CreateQuoteItemRequest>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct CreateQuoteItemRequest {
+    pub rfq_line_item_id: Option<Uuid>,
+    pub product_id: Option<Uuid>,
+    pub sku: Option<String>,
+    pub name: String,
+    pub quantity: i32,
+    pub unit_price_cents: i64,
+    pub tax_rate: Option<f64>,
+    pub discount_percentage: Option<f64>,
+}
+
+// DB row types: must derive sqlx::FromRow for query_as::<_, T>() to work
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+pub struct RfqRequest {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub account_id: Option<Uuid>,
+    pub user_id: Option<Uuid>,
+    pub rfq_number: String,
+    pub status: String,
+    pub total_value: i64,
+    pub currency: String,
+    pub target_date: Option<DateTime<Utc>>,
+    pub required_delivery_date: Option<DateTime<Utc>>,
+    pub shipping_address: Option<serde_json::Value>,
+    pub billing_address: Option<serde_json::Value>,
+    pub payment_terms: Option<String>,
+    pub delivery_terms: Option<String>,
+    pub notes: Option<String>,
+    pub metadata: Option<serde_json::Value>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+pub struct RfqLineItem {
+    pub id: Uuid,
+    pub rfq_id: Uuid,
+    pub tenant_id: Uuid,
+    pub product_id: Option<Uuid>,
+    pub sku: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub quantity: i32,
+    pub unit_price_cents: i64,
+    pub tax_rate: f64,
+    pub tax_amount_cents: i64,
+    pub discount_percentage: f64,
+    pub discount_amount_cents: i64,
+    pub total_cents: i64,
+    pub metadata: Option<serde_json::Value>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+pub struct RfqQuote {
+    pub id: Uuid,
+    pub rfq_id: Uuid,
+    pub tenant_id: Uuid,
+    pub vendor_id: Option<Uuid>,
+    pub quote_number: String,
+    pub status: String,
+    pub total_amount_cents: i64,
+    pub currency: String,
+    pub valid_until: Option<DateTime<Utc>>,
+    pub payment_terms: Option<String>,
+    pub delivery_date: Option<DateTime<Utc>>,
+    pub notes: Option<String>,
+    pub metadata: Option<serde_json::Value>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+pub struct RfqQuoteItem {
+    pub id: Uuid,
+    pub quote_id: Uuid,
+    pub rfq_line_item_id: Option<Uuid>,
+    pub product_id: Option<Uuid>,
+    pub sku: Option<String>,
+    pub name: String,
+    pub quantity: i32,
+    pub unit_price_cents: i64,
+    pub tax_rate: f64,
+    pub tax_amount_cents: i64,
+    pub discount_percentage: f64,
+    pub discount_amount_cents: i64,
+    pub total_cents: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+// Bug 3 fix: RfqAuditLog must derive sqlx::FromRow for query_as to compile
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+pub struct RfqAuditLog {
+    pub id: Uuid,
+    pub rfq_id: Uuid,
+    pub action: String,
+    pub from_status: Option<String>,
+    pub to_status: Option<String>,
+    pub user_id: Option<Uuid>,
+    pub changes: Option<serde_json::Value>,
+    pub reason: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+// ============================================================================
+// Procurement / AI PO Generation Structs
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct GeneratePosRequest {
+    pub supplier_id: Uuid,
+    pub urgency: String,
+    pub product_ids: Option<Vec<Uuid>>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct GeneratePosResponse {
+    pub po_id: Uuid,
+    pub status: String,
+    pub line_items: i32,
+    pub total_estimated_cost_cents: i64,
+    pub supplier_id: Uuid,
+    pub urgency: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+pub struct AiGeneratedPo {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub supplier_id: Uuid,
+    pub total_estimated_cost: f64,
+    pub status: String,
+    pub urgency: String,
+    pub line_items: i32,
+    pub external_po_ref: Option<String>,
+    pub notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+// ============================================================================
+// Semantic Search Structs (used by ai_semantic_search in mod.rs)
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct SemanticSearchRequest {
+    pub query: String,
+    pub limit: Option<i32>,
+    pub filters: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct SemanticSearchResult {
+    pub product_id: String,
+    pub sku: String,
+    pub score: f64,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+pub struct SemanticSearchResponse {
+    pub results: Vec<SemanticSearchResult>,
+    pub query: String,
+    pub total: usize,
+    pub latency_ms: u64,
 }

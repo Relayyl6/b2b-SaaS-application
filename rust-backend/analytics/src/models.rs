@@ -7,7 +7,7 @@ use uuid::Uuid;
 // =============================
 //  ANALYTICS EVENT (RAW EVENT)
 // =============================
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, utoipa::ToSchema)]
 pub struct AnalyticsEvent {
     pub tenant_id: Option<Uuid>,
     pub event_type: String,
@@ -41,7 +41,7 @@ pub struct AnalyticsEvent {
 // =============================
 // (what is published to RabbitMQ)
 // =============================
-#[derive(Serialize, Deserialize, Debug, Clone, FromRow)]
+#[derive(Serialize, Deserialize, Debug, Clone, FromRow, utoipa::ToSchema)]
 pub struct Event {
     pub id: Option<Uuid>,
     pub tenant_id: Option<Uuid>,

@@ -15,6 +15,7 @@ const EVENTS: &[&str] = &[
     "inventory.finalized",
     "order.cancelled",
     "logistics.shipment_preparation_command",
+    "order.ready_for_fulfillment",
 ];
 
 /// Consumes Redis Stream events and applies logistics side effects.
@@ -107,7 +108,7 @@ async fn handle_event(
     tenant_ctx.apply_rls(&mut *tx).await?;
 
     match event_type {
-        "inventory.finalized" | "logistics.shipment_preparation_command" => {
+        "inventory.finalized" | "logistics.shipment_preparation_command" | "order.ready_for_fulfillment" => {
             let Some(order_id) = event.order_id else {
                 return Ok(());
             };

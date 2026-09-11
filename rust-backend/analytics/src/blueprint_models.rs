@@ -28,6 +28,55 @@
 // --- End Payload ---
 
 // --- Blueprint API Payload ---
+// POST /api/v1/ai/support/triage
+//   // Request
+//   {
+//     "ticket_body": "The latest shipment of bolts is missing the threading certificates."
+//   }
+//   // Response
+//   {
+//     "category": "compliance_documentation",
+//     "priority": "high",
+//     "assigned_team": "quality_assurance"
+//   }
+// --- End Payload ---
+
+// --- Blueprint API Payload ---
+// TypeScript SDK example
+//   const routing = await client.support.triageTicket({
+//     ticketBody: "Missing threading certificates..."
+//   });
+// --- End Payload ---
+
+// --- Blueprint API Payload ---
+// POST /api/v1/ai/marketing/abandonment-action
+//   // Request
+//   {
+//     "cart_id": "uuid"
+//   }
+//   // Response
+//   {
+//     "action": "send_sms",
+//     "delay_minutes": 120,
+//     "discount_code": "COMEBACK5"
+//   }
+// --- End Payload ---
+
+// --- Blueprint API Payload ---
+// TypeScript SDK example
+//   const action = await client.marketing.evaluateAbandonment({
+//     cartId: "cart-456"
+//   });
+// --- End Payload ---
+
+
+
+// this above is done 
+
+
+
+
+// --- Blueprint API Payload ---
 // POST /api/v1/ai/pricing
 //   // Request
 //   {
@@ -536,48 +585,6 @@
 //   const results = await client.search.semanticSearch({
 //     query: "heavy duty waterproof joint",
 //     limit: 10
-//   });
-// --- End Payload ---
-
-// --- Blueprint API Payload ---
-// POST /api/v1/ai/marketing/abandonment-action
-//   // Request
-//   {
-//     "cart_id": "uuid"
-//   }
-//   // Response
-//   {
-//     "action": "send_sms",
-//     "delay_minutes": 120,
-//     "discount_code": "COMEBACK5"
-//   }
-// --- End Payload ---
-
-// --- Blueprint API Payload ---
-// TypeScript SDK example
-//   const action = await client.marketing.evaluateAbandonment({
-//     cartId: "cart-456"
-//   });
-// --- End Payload ---
-
-// --- Blueprint API Payload ---
-// POST /api/v1/ai/support/triage
-//   // Request
-//   {
-//     "ticket_body": "The latest shipment of bolts is missing the threading certificates."
-//   }
-//   // Response
-//   {
-//     "category": "compliance_documentation",
-//     "priority": "high",
-//     "assigned_team": "quality_assurance"
-//   }
-// --- End Payload ---
-
-// --- Blueprint API Payload ---
-// TypeScript SDK example
-//   const routing = await client.support.triageTicket({
-//     ticketBody: "Missing threading certificates..."
 //   });
 // --- End Payload ---
 

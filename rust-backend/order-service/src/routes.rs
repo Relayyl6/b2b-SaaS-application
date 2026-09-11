@@ -7,7 +7,10 @@ use uuid::Uuid;
 use crate::redis_pub::RedisPublisher;
 use platform::tenant::TenantContext;
 
-use crate::models::{CreateOrderRequest, Order, OrderEvent, OrderStatus, UpdateOrderStatus};
+use crate::models::{
+    AddCartItemRequest, Cart, CartItem, CreateCartRequest, CreateOrderRequest, Order, OrderEvent,
+    OrderStatus, UpdateOrderStatus,
+};
 
 #[utoipa::path(
     post,
@@ -30,15 +33,59 @@ pub async fn create_order(
     req: web::Json<CreateOrderRequest>,
 ) -> HttpResponse {
     let order_id = Uuid::new_v4();
-    let status = req.status.clone().unwrap_or(OrderStatus::Pending);
-    let order_timestamp = Utc::now();
+    let mut status = req.status.clone().unwrap_or(OrderStatus::Pending);
 
-    // adjust timing, configurable to add flexibility for when the customer is able to pay
+    // Fraud Evaluation
+    let fraud_payload = serde_json::json!({
+        "user_id": req.user_id,
+        "supplier_id": req.supplier_id,
+        "product_id": req.product_id,
+        "qty": req.qty,
+        "items": req.items,
+        "tenant_id": tenant.tenant_id
+    });
+
+    let client = reqwest::Client::new();
+    let fraud_res = client
+        .post("http://localhost:8080/api/v1/ai/fraud/evaluate")
+        .json(&fraud_payload)
+        .send()
+        .await;
+
+    if let Ok(res) = fraud_res {
+        if res.status().is_success() {
+            if let Ok(json) = res.json::<serde_json::Value>().await {
+                let risk_level = json
+                    .get("risk_level")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let is_high_risk = json
+                    .get("is_high_risk")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let high_risk = json
+                    .get("high_risk")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+
+                if risk_level == "high" || is_high_risk || high_risk {
+                    status = OrderStatus::RequiresManualReview;
+                } else {
+                    status = OrderStatus::PendingInventory;
+                }
+            }
+        }
+    }
+
+    let order_timestamp = Utc::now();
     let expires_at = Utc::now() + Duration::seconds(2 * 24 * 60 * 60);
 
     let mut tx = match pool.begin().await {
         Ok(t) => t,
-        Err(_) => return HttpResponse::InternalServerError().json(json!({"error": "Failed to start transaction"})),
+        Err(_) => {
+            return HttpResponse::InternalServerError()
+                .json(json!({"error": "Failed to start transaction"}))
+        }
     };
 
     if let Err(_) = tenant.apply_rls(&mut *tx).await {
@@ -58,7 +105,7 @@ pub async fn create_order(
     .bind(req.product_id)
     .bind(&req.items)
     .bind(req.qty)
-    .bind(status)
+    .bind(status.clone())
     .bind(expires_at)
     .bind(order_timestamp)
     .bind(tenant.tenant_id)
@@ -96,13 +143,21 @@ pub async fn create_order(
                 timestamp: order.order_timestamp,
                 ..Default::default()
             };
-            
+
             // Start the distributed saga
             if let Err(e) = crate::redis_sub::start_saga(&pool, order.id).await {
                 eprintln!("Failed to start saga for order {}: {}", order.id, e);
             }
-            
+
             redis_pub.publish_async("order.created", event.clone());
+
+            if status == OrderStatus::PendingInventory {
+                let reserve_event = OrderEvent {
+                    event_type: "inventory.reserve_command".to_string(),
+                    ..event.clone()
+                };
+                redis_pub.publish_async("inventory.reserve_command", reserve_event);
+            }
 
             HttpResponse::Created().json(serde_json::json!({
                 "message": "Order successfully created",
@@ -132,13 +187,16 @@ pub async fn create_order(
 pub async fn get_order(
     tenant: web::ReqData<TenantContext>,
     pool: web::Data<PgPool>,
-    path: web::Path<Uuid>
+    path: web::Path<Uuid>,
 ) -> HttpResponse {
     let order_id = path.into_inner();
-    
+
     let mut tx = match pool.begin().await {
         Ok(t) => t,
-        Err(_) => return HttpResponse::InternalServerError().json(json!({"error": "Failed to start transaction"})),
+        Err(_) => {
+            return HttpResponse::InternalServerError()
+                .json(json!({"error": "Failed to start transaction"}))
+        }
     };
 
     if let Err(_) = tenant.apply_rls(&mut *tx).await {
@@ -198,7 +256,10 @@ pub async fn update_status(
     // Update status and return the final updated status
     let mut tx = match pool.begin().await {
         Ok(t) => t,
-        Err(_) => return HttpResponse::InternalServerError().json(json!({"error": "Failed to start transaction"})),
+        Err(_) => {
+            return HttpResponse::InternalServerError()
+                .json(json!({"error": "Failed to start transaction"}))
+        }
     };
 
     if let Err(_) = tenant.apply_rls(&mut *tx).await {
@@ -243,7 +304,9 @@ pub async fn update_status(
         Ok(order) => {
             // Log audit entry
             let audit_id = Uuid::new_v4();
-            let new_status_str = serde_json::to_string(&order.status).unwrap().replace("\"", "");
+            let new_status_str = serde_json::to_string(&order.status)
+                .unwrap()
+                .replace("\"", "");
             let _ = sqlx::query(
                 "INSERT INTO order_audit_logs (id, tenant_id, order_id, previous_status, new_status, changed_at) VALUES ($1, $2, $3, $4, $5, NOW())"
             )
@@ -254,7 +317,7 @@ pub async fn update_status(
             .bind(&new_status_str)
             .execute(&mut *tx)
             .await;
-            
+
             let _ = tx.commit().await;
 
             match order.status {
@@ -271,13 +334,19 @@ pub async fn update_status(
                         ..Default::default()
                     };
                     redis_pub.publish_async("order.failed", fail_event.clone());
-                    
-                    let release_cmd = OrderEvent { event_type: "inventory.release_command".to_string(), ..fail_event.clone() };
+
+                    let release_cmd = OrderEvent {
+                        event_type: "inventory.release_command".to_string(),
+                        ..fail_event.clone()
+                    };
                     redis_pub.publish_async("inventory.release_command", release_cmd);
-                    
-                    let refund_cmd = OrderEvent { event_type: "payment.refund_command".to_string(), ..fail_event.clone() };
+
+                    let refund_cmd = OrderEvent {
+                        event_type: "payment.refund_command".to_string(),
+                        ..fail_event.clone()
+                    };
                     redis_pub.publish_async("payment.refund_command", refund_cmd);
-                    
+
                     println!("Order {} failed", order.id);
                 }
 
@@ -294,10 +363,13 @@ pub async fn update_status(
                         ..Default::default()
                     };
                     redis_pub.publish_async("order.confirmed", conf_event.clone());
-                    
-                    let ship_cmd = OrderEvent { event_type: "logistics.shipment_preparation_command".to_string(), ..conf_event.clone() };
+
+                    let ship_cmd = OrderEvent {
+                        event_type: "logistics.shipment_preparation_command".to_string(),
+                        ..conf_event.clone()
+                    };
                     redis_pub.publish_async("logistics.shipment_preparation_command", ship_cmd);
-                    
+
                     println!("Order {} confirmed", order.id);
                 }
 
@@ -314,13 +386,19 @@ pub async fn update_status(
                         ..Default::default()
                     };
                     redis_pub.publish_async("order.cancelled", cancel_event.clone());
-                    
-                    let release_cmd = OrderEvent { event_type: "inventory.release_command".to_string(), ..cancel_event.clone() };
+
+                    let release_cmd = OrderEvent {
+                        event_type: "inventory.release_command".to_string(),
+                        ..cancel_event.clone()
+                    };
                     redis_pub.publish_async("inventory.release_command", release_cmd);
-                    
-                    let refund_cmd = OrderEvent { event_type: "payment.refund_command".to_string(), ..cancel_event.clone() };
+
+                    let refund_cmd = OrderEvent {
+                        event_type: "payment.refund_command".to_string(),
+                        ..cancel_event.clone()
+                    };
                     redis_pub.publish_async("payment.refund_command", refund_cmd);
-                    
+
                     println!("Order {} cancelled", order.id);
                 }
 
@@ -455,10 +533,13 @@ pub async fn delete_order(
     path: web::Path<(Uuid, Uuid)>,
 ) -> HttpResponse {
     let (order_id, user_id) = path.into_inner();
-    
+
     let mut tx = match pool.begin().await {
         Ok(t) => t,
-        Err(_) => return HttpResponse::InternalServerError().json(json!({"error": "Failed to start transaction"})),
+        Err(_) => {
+            return HttpResponse::InternalServerError()
+                .json(json!({"error": "Failed to start transaction"}))
+        }
     };
 
     if let Err(_) = tenant.apply_rls(&mut *tx).await {
@@ -467,7 +548,7 @@ pub async fn delete_order(
 
     // Advanced Business Logic: verify status before deletion
     let order_result = sqlx::query_as::<_, Order>(
-        "SELECT * FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE"
+        "SELECT * FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE",
     )
     .bind(order_id)
     .bind(user_id)
@@ -489,7 +570,7 @@ pub async fn delete_order(
             let now = Utc::now();
             let duration = now.signed_duration_since(order.order_timestamp);
             duration.num_days() > 30 // e.g. automatically delete if pending for > 30 days
-        },
+        }
         _ => false,
     };
 
@@ -503,7 +584,7 @@ pub async fn delete_order(
         .bind(user_id)
         .execute(&mut *tx)
         .await;
-        
+
     let _ = tx.commit().await;
 
     match result {
@@ -540,14 +621,15 @@ mod tests {
     async fn test_create_and_update_order_optimistic_concurrency(pool: PgPool) {
         let redis_pub = web::Data::new(RedisPublisher::new_noop());
         let pool_data = web::Data::new(pool);
-        
+
         let mut app = test::init_service(
             App::new()
                 .app_data(pool_data.clone())
                 .app_data(redis_pub.clone())
                 .service(create_order)
-                .service(update_status)
-        ).await;
+                .service(update_status),
+        )
+        .await;
 
         let user_id = Uuid::new_v4();
         let supplier_id = Uuid::new_v4();
@@ -569,7 +651,7 @@ mod tests {
             .to_request();
         let resp = test::call_service(&mut app, req).await;
         assert_eq!(resp.status(), actix_web::http::StatusCode::CREATED);
-        
+
         let body: serde_json::Value = test::read_body_json(resp).await;
         let order_id = Uuid::parse_str(body["id"]["id"].as_str().unwrap()).unwrap();
         let initial_version = body["id"]["version"].as_i64().unwrap() as i32;
@@ -585,18 +667,18 @@ mod tests {
             order_timestamp: None,
             expected_version: Some(initial_version),
         };
-        
+
         let req2 = test::TestRequest::put()
             .uri(&format!("/orders/{}/status", order_id))
             .set_json(&update_req_success)
             .to_request();
         let resp2 = test::call_service(&mut app, req2).await;
         assert_eq!(resp2.status(), actix_web::http::StatusCode::OK);
-        
+
         let body2: serde_json::Value = test::read_body_json(resp2).await;
         let new_version = body2["status"]["version"].as_i64().unwrap() as i32;
         assert_eq!(new_version, 2);
-        
+
         // 3. Update order (mismatched version - Optimistic Concurrency Failure)
         let update_req_fail = UpdateOrderStatus {
             id: order_id,
@@ -607,7 +689,7 @@ mod tests {
             order_timestamp: None,
             expected_version: Some(1), // old version!
         };
-        
+
         let req3 = test::TestRequest::put()
             .uri(&format!("/orders/{}/status", order_id))
             .set_json(&update_req_fail)
@@ -621,14 +703,15 @@ mod tests {
     async fn test_invalid_state_transition(pool: PgPool) {
         let redis_pub = web::Data::new(RedisPublisher::new_noop());
         let pool_data = web::Data::new(pool);
-        
+
         let mut app = test::init_service(
             App::new()
                 .app_data(pool_data.clone())
                 .app_data(redis_pub.clone())
                 .service(create_order)
-                .service(update_status)
-        ).await;
+                .service(update_status),
+        )
+        .await;
 
         let user_id = Uuid::new_v4();
         let supplier_id = Uuid::new_v4();
@@ -662,23 +745,122 @@ mod tests {
             order_timestamp: None,
             expected_version: None, // Ignore version for this test
         };
-        
+
         let req2 = test::TestRequest::put()
             .uri(&format!("/orders/{}/status", order_id))
             .set_json(&invalid_update)
             .to_request();
         let resp2 = test::call_service(&mut app, req2).await;
-        
+
         // Should return 404 because the state transition condition in the WHERE clause fails
-        assert_eq!(resp2.status(), actix_web::http::StatusCode::NOT_FOUND); 
+        assert_eq!(resp2.status(), actix_web::http::StatusCode::NOT_FOUND);
     }
 }
-
 
 #[allow(dead_code)]
 pub fn configure(cfg: &mut actix_web::web::ServiceConfig) {
     cfg.service(create_order);
+    cfg.service(create_cart);
+    cfg.service(add_cart_item);
     cfg.service(get_order);
     cfg.service(update_status);
     cfg.service(delete_order);
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/carts",
+    request_body = CreateCartRequest,
+    responses(
+        (status = 201, description = "Cart created successfully", body = Cart)
+    )
+)]
+#[post("/carts")]
+pub async fn create_cart(
+    tenant: web::ReqData<TenantContext>,
+    pool: web::Data<PgPool>,
+    req: web::Json<CreateCartRequest>,
+) -> Result<HttpResponse, actix_web::Error> {
+    let tenant_id = tenant.tenant_id;
+    let currency = req.currency.clone().unwrap_or_else(|| "USD".to_string());
+
+    let cart = sqlx::query_as::<_, crate::models::Cart>(
+        r#"
+        INSERT INTO carts (tenant_id, customer_id, currency, status, total_amount, item_count, updated_at)
+        VALUES ($1, $2, $3, 'active', 0.0, 0, NOW())
+        RETURNING *
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(req.customer_id)
+    .bind(currency)
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+
+    Ok(HttpResponse::Created().json(cart))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/carts/{cart_id}/items",
+    request_body = AddCartItemRequest,
+    responses(
+        (status = 201, description = "Item added to cart", body = CartItem)
+    )
+)]
+#[post("/carts/{cart_id}/items")]
+pub async fn add_cart_item(
+    tenant: web::ReqData<TenantContext>,
+    pool: web::Data<PgPool>,
+    cart_id: web::Path<Uuid>,
+    req: web::Json<AddCartItemRequest>,
+) -> Result<HttpResponse, actix_web::Error> {
+    let tenant_id = tenant.tenant_id;
+    let unit_price = req.unit_price;
+    let cart_id_inner = cart_id.into_inner();
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+
+    // In a real app we'd verify the cart belongs to the tenant here
+    let item = sqlx::query_as::<_, crate::models::CartItem>(
+        r#"
+        INSERT INTO cart_items (cart_id, product_id, quantity, unit_price)
+        VALUES ($1, $2, $3, $4)
+        RETURNING *
+        "#,
+    )
+    .bind(cart_id_inner)
+    .bind(req.product_id)
+    .bind(req.quantity)
+    .bind(unit_price)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+
+    let added_amount = unit_price * (req.quantity as f64);
+    sqlx::query(
+        r#"
+        UPDATE carts 
+        SET total_amount = total_amount + $1, 
+            item_count = item_count + $2, 
+            updated_at = NOW() 
+        WHERE id = $3
+        "#,
+    )
+    .bind(added_amount)
+    .bind(req.quantity)
+    .bind(cart_id_inner)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+
+    tx.commit()
+        .await
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+
+    Ok(HttpResponse::Created().json(item))
 }

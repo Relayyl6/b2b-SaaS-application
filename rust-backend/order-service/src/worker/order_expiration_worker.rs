@@ -5,6 +5,42 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 pub async fn start_order_expiration_worker(pool: PgPool, redis_pub: RedisPublisher) {
+    let pool_clone = pool.clone();
+    let redis_clone = redis_pub.clone();
+    tokio::spawn(async move {
+        loop {
+            let abandoned_carts = match sqlx::query_as::<_, crate::models::Cart>(
+                r#"
+                UPDATE carts 
+                SET status = 'abandoned', abandoned_at = NOW(), updated_at = NOW()
+                WHERE status = 'active' 
+                  AND updated_at < NOW() - INTERVAL '1 hour'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM orders 
+                      WHERE orders.user_id = carts.customer_id 
+                        AND orders.order_timestamp >= carts.created_at
+                  )
+                RETURNING *
+                "#,
+            )
+            .fetch_all(&pool_clone)
+            .await
+            {
+                Ok(carts) => carts,
+                Err(e) => {
+                    eprintln!("Error fetching abandoned carts: {:?}", e);
+                    vec![]
+                }
+            };
+
+            for cart in abandoned_carts {
+                redis_clone.publish_async("cart.abandoned", cart);
+            }
+
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        }
+    });
+
     tokio::spawn(async move {
         loop {
             // Find the next expiring pending order
@@ -24,7 +60,9 @@ pub async fn start_order_expiration_worker(pool: PgPool, redis_pub: RedisPublish
                     }
                 } else {
                     // Sleep exactly until the order expires
-                    let duration = (expires_at - now).to_std().unwrap_or(std::time::Duration::from_secs(0));
+                    let duration = (expires_at - now)
+                        .to_std()
+                        .unwrap_or(std::time::Duration::from_secs(0));
                     tokio::time::sleep(duration).await;
                 }
             } else {
@@ -35,7 +73,11 @@ pub async fn start_order_expiration_worker(pool: PgPool, redis_pub: RedisPublish
     });
 }
 
-async fn fail_expired_order(pool: &PgPool, redis_pub: &RedisPublisher, order_id: Uuid) -> Result<(), sqlx::Error> {
+async fn fail_expired_order(
+    pool: &PgPool,
+    redis_pub: &RedisPublisher,
+    order_id: Uuid,
+) -> Result<(), sqlx::Error> {
     let order_data: Option<(uuid::Uuid, uuid::Uuid, uuid::Uuid, chrono::DateTime<Utc>)> = sqlx::query_as(
         "SELECT product_id, user_id, supplier_id, expires_at FROM orders WHERE id = $1 AND status = 'pending'"
     )
@@ -73,11 +115,17 @@ async fn fail_expired_order(pool: &PgPool, redis_pub: &RedisPublisher, order_id:
             ..Default::default()
         };
         redis_pub.publish_async("order.failed", fail_event.clone());
-        
-        let release_cmd = OrderEvent { event_type: "inventory.release_command".to_string(), ..fail_event.clone() };
+
+        let release_cmd = OrderEvent {
+            event_type: "inventory.release_command".to_string(),
+            ..fail_event.clone()
+        };
         redis_pub.publish_async("inventory.release_command", release_cmd);
-        
-        let refund_cmd = OrderEvent { event_type: "payment.refund_command".to_string(), ..fail_event.clone() };
+
+        let refund_cmd = OrderEvent {
+            event_type: "payment.refund_command".to_string(),
+            ..fail_event.clone()
+        };
         redis_pub.publish_async("payment.refund_command", refund_cmd);
     }
 

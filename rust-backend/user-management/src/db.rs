@@ -19,13 +19,19 @@ impl UserRepo {
         &self.pool
     }
 
-    pub async fn sign_up(&self, req: &SignUpRequest, tenant_id: Uuid, role: UserRole) -> Result<(Users, (String, String)), sqlx::Error> {
+    pub async fn sign_up(
+        &self, 
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, 
+        req: &SignUpRequest, 
+        tenant_id: Uuid, 
+        role: UserRole
+    ) -> Result<(Users, (String, String)), sqlx::Error> {
         let email = &req.email;
         let full_name = &req.full_name;
 
         let secret = env::var("SECRET").unwrap_or_else(|_| "obiisaboy".to_string());
 
-        if user_exists(&self.pool, email, tenant_id).await? {
+        if user_exists(&mut **tx, email, tenant_id).await? {
             return Err(sqlx::Error::RowNotFound);
         }
 
@@ -44,19 +50,18 @@ impl UserRepo {
         .bind(full_name)
         .bind(role)
         .bind(&req.metadata.clone().unwrap_or(serde_json::json!({})))
-        .fetch_one(&self.pool)
+        .fetch_one(&mut **tx)
         .await?;
 
         
-        let (tier_str,): (String,) = sqlx::query_as("SELECT tier FROM tenants WHERE id = ")
+        let (tier_str,): (String,) = sqlx::query_as("SELECT tier FROM tenants WHERE id = $1")
             .bind(user.tenant_id)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut **tx)
             .await
             .unwrap_or_else(|_| ("Free".to_string(),));
         let resolved_tier = std::str::FromStr::from_str(&tier_str).unwrap_or(platform::tenant::PricingTier::Free);
 
         let tokens = create_jwt_with_tenant(user.id, &user.role, user.tenant_id, resolved_tier, &secret)
-
             .map_err(|_| sqlx::Error::Protocol("Failed to create JWT".into()))?;
 
         Ok((user, tokens))

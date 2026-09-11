@@ -1,15 +1,15 @@
-pub mod events;
 pub mod errors;
+pub mod events;
 use actix_web::{web, App, HttpServer};
 
 mod db;
 mod models;
-pub mod returns;
-pub mod tax;
 pub mod pricing;
 mod redis_pub;
 mod redis_sub;
+pub mod returns;
 mod routes;
+pub mod tax;
 mod worker;
 use tokio::spawn;
 
@@ -124,26 +124,29 @@ async fn main() -> std::io::Result<()> {
             .app_data(redis_pub.clone())
             .app_data(redis_client.clone())
             .route("/metrics", web::get().to(metrics::metrics_handler))
-            .route("/health", web::get().to(|| async { actix_web::HttpResponse::Ok().body("OK") }))
+            .route(
+                "/health",
+                web::get().to(|| async { actix_web::HttpResponse::Ok().body("OK") }),
+            )
             .service(
                 SwaggerUi::new("/swagger-ui/{_:.*}")
-                    .url("/api-docs/openapi.json", ApiDoc::openapi())
+                    .url("/api-docs/openapi.json", ApiDoc::openapi()),
             )
             .service(
                 web::scope("/api/v1")
-                    .wrap(TenantAuthMiddleware::with_redis(redis_client.get_ref().clone()))
+                    .wrap(TenantAuthMiddleware::with_redis(
+                        redis_client.get_ref().clone(),
+                    ))
                     .service(routes::create_order)
                     .service(routes::get_order)
                     .service(routes::update_status)
                     .service(routes::delete_order)
                     .configure(returns::configure)
                     .configure(tax::configure)
-                    .configure(pricing::configure)
+                    .configure(pricing::configure),
             )
     })
     .bind(format!("0.0.0.0:{}", port))?
     .run()
     .await
-
-
 }

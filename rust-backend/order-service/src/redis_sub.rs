@@ -11,14 +11,16 @@ use std::env;
 
 mod events;
 use events::{
-    update_order_cancelled_event, update_order_confirmed_event, update_order_delivered_event,
-    update_order_failed_event, update_order_shipped_event,
+    inventory_reservation_failed_event, inventory_reserved_event, update_order_cancelled_event,
+    update_order_confirmed_event, update_order_delivered_event, update_order_failed_event,
+    update_order_shipped_event,
 };
 
 const EVENTS: &[&str] = &[
     "inventory.rejected",
     "inventory.reservation_expired",
     "inventory.reserved",
+    "inventory.reservation_failed",
     "inventory.expired",
     "inventory.released",
     "inventory.finalized",
@@ -71,22 +73,54 @@ async fn update_saga_state(
         None => return Ok(()),
     };
 
-    if let Some(p) = payment_status_update { saga.payment_status = p.to_string(); }
-    if let Some(i) = inventory_status_update { saga.inventory_status = i.to_string(); }
+    if let Some(p) = payment_status_update {
+        saga.payment_status = p.to_string();
+    }
+    if let Some(i) = inventory_status_update {
+        saga.inventory_status = i.to_string();
+    }
 
     if saga.status == "running" {
         if saga.payment_status == "success" && saga.inventory_status == "rejected" {
             saga.status = "compensating".to_string();
             // Compensation Transaction!
-            crate::db::update_order_status_db(pool, order_id, OrderStatus::Failed, None, None, None).await?;
-            let fail_evt = OrderEvent { event_type: "order.failed".to_string(), order_id: Some(order_id), ..Default::default() };
+            crate::db::update_order_status_db(
+                pool,
+                order_id,
+                OrderStatus::Failed,
+                None,
+                None,
+                None,
+            )
+            .await?;
+            let fail_evt = OrderEvent {
+                event_type: "order.failed".to_string(),
+                order_id: Some(order_id),
+                ..Default::default()
+            };
             redis_pub.publish_async("order.failed", fail_evt.clone());
-            let refund_cmd = OrderEvent { event_type: "payment.refund_command".to_string(), order_id: Some(order_id), ..Default::default() };
+            let refund_cmd = OrderEvent {
+                event_type: "payment.refund_command".to_string(),
+                order_id: Some(order_id),
+                ..Default::default()
+            };
             redis_pub.publish_async("payment.refund_command", refund_cmd);
         } else if saga.payment_status == "success" && saga.inventory_status == "reserved" {
             saga.status = "completed".to_string();
-            crate::db::update_order_status_db(pool, order_id, OrderStatus::Confirmed, None, None, None).await?;
-            let conf_evt = OrderEvent { event_type: "order.confirmed".to_string(), order_id: Some(order_id), ..Default::default() };
+            crate::db::update_order_status_db(
+                pool,
+                order_id,
+                OrderStatus::Confirmed,
+                None,
+                None,
+                None,
+            )
+            .await?;
+            let conf_evt = OrderEvent {
+                event_type: "order.confirmed".to_string(),
+                order_id: Some(order_id),
+                ..Default::default()
+            };
             redis_pub.publish_async("order.confirmed", conf_evt);
         }
     }
@@ -105,10 +139,12 @@ async fn update_saga_state(
     Ok(())
 }
 
-pub async fn listen_to_redis_events(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub async fn listen_to_redis_events(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL must be set in environment")?;
     let consumer = env::var("CONSUMER_NAME").unwrap_or_else(|_| "order-service-1".to_string());
-    
+
     let redis_pub = RedisPublisher::new(&redis_url)
         .await
         .map_err(|e| format!("Failed to create RedisPublisher: {}", e))?;
@@ -194,11 +230,9 @@ async fn handle_event(
         "inventory.reservation_expired" | "inventory.expired" | "inventory.released" => {
             update_order_cancelled_event(pool, redis_pub, event).await
         }
-        "inventory.reserved" => {
-            if let Some(order_id) = event.order_id {
-                update_saga_state(pool, redis_pub, order_id, None, Some("reserved")).await?;
-            }
-            Ok(())
+        "inventory.reserved" => inventory_reserved_event(pool, redis_pub, event).await,
+        "inventory.reservation_failed" => {
+            inventory_reservation_failed_event(pool, redis_pub, event).await
         }
         "inventory.finalized" => update_order_shipped_event(pool, redis_pub, event).await,
         "order.delivered" => update_order_delivered_event(pool, redis_pub, event).await,
@@ -234,7 +268,10 @@ async fn handle_logistics_event(
     };
 
     if let Some(status) = status {
-        if let Ok(order) = crate::db::update_order_status_db(pool, order_id, status.clone(), None, None, None).await {
+        if let Ok(order) =
+            crate::db::update_order_status_db(pool, order_id, status.clone(), None, None, None)
+                .await
+        {
             // Replicate side effects
             if status == OrderStatus::Cancelled {
                 let cancel_event = OrderEvent {
@@ -266,4 +303,3 @@ async fn handle_logistics_event(
 
     Ok(())
 }
-

@@ -91,7 +91,7 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-
+    platform::streams::start_outbox_worker(pool.clone(), stream_publisher.clone());
 
     HttpServer::new(move || {
 

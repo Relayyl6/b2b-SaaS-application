@@ -235,6 +235,7 @@ impl MLModelService {
 // ============================================================================
 
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct RecommendationService {
     pool: PgPool,
     ml_service: MLModelService,
@@ -538,15 +539,48 @@ impl RecommendationService {
         &self,
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
-        _query: &RecommendationQuery,
+        query: &RecommendationQuery,
     ) -> Result<i64, RecommendationError> {
-        sqlx::query_scalar(
-            "SELECT COUNT(DISTINCT p.id) FROM products p WHERE p.tenant_id = $1 AND p.deleted_at IS NULL",
-        )
-        .bind(tenant_id)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|e| RecommendationError::Database(e.to_string()))
+        // 1. Build a dynamic SQL query that honors RecommendationQuery filters
+        let mut sql = String::from(
+            r#"
+            SELECT COUNT(DISTINCT p.id) 
+            FROM products p 
+            WHERE p.tenant_id = $1 AND p.deleted_at IS NULL
+            "#,
+        );
+
+        let mut param_index = 2;
+
+        // Optional filter by category
+        if query.category_id.is_some() {
+            sql.push_str(&format!(" AND p.category_id = ${}", param_index));
+            param_index += 1;
+        }
+
+        // Optional filter or exclusion context for product_id
+        if query.product_id.is_some() {
+            sql.push_str(&format!(" AND p.id != ${}", param_index));
+            // Note: If you meant exact match instead of exclusion, change `!=` to `=`
+            param_index += 1;
+        }
+
+        // 2. Build and bind parameters safely
+        let mut query_builder = sqlx::query_scalar(&sql).bind(tenant_id);
+
+        if let Some(category_id) = query.category_id {
+            query_builder = query_builder.bind(category_id);
+        }
+
+        if let Some(product_id) = query.product_id {
+            query_builder = query_builder.bind(product_id);
+        }
+
+        // 3. Execute query with proper error mapping
+        query_builder
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|e| RecommendationError::Database(e.to_string()))
     }
 
     pub async fn get_personalized_feed(

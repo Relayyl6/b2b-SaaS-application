@@ -33,7 +33,7 @@ pub async fn get_analytics(
 #[utoipa::path(
     post,
     path = "/analytics",
-    request_body = AnalyticsRequestBody,
+    
     responses(
         (status = 200, description = "Analytics results", body = Vec<serde_json::Value>)
     )

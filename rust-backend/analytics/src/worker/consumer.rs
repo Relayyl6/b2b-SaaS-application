@@ -151,7 +151,7 @@ impl RabbitConsumer {
                 }
             }
 
-            let (db_res, redis_res, advanced_res) = process_event(pool, redis_client, &analytics_event).await;
+            let (db_res, redis_res, advanced_res): (Result<bool, sqlx::Error>, redis::RedisResult<i64>, Result<(), sqlx::Error>) = process_event(pool, redis_client, &analytics_event).await;
             let ok = db_res.is_ok() && redis_res.is_ok() && advanced_res.is_ok();
 
             if let Err(e) = &db_res { error!("DB insertion failed: {}", e); }
