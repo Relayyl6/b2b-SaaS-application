@@ -107,6 +107,8 @@ async fn main() -> std::io::Result<()> {
         }
     };
 
+    platform::streams::start_outbox_worker(pool.clone(), redis_pub.publisher.clone());
+
     expiration_worker::start_order_expiration_worker(pool.clone(), redis_pub.get_ref().clone())
         .await;
 

@@ -95,6 +95,8 @@ async fn main() -> std::io::Result<()> {
         }
     };
 
+    platform::streams::start_outbox_worker(pool.clone(), redis_pub.publisher.clone());
+
     let redis_client = web::Data::new(
         RedisClient::open(
             redis_url

@@ -119,7 +119,6 @@ pub async fn create_product(
 
     match repo.create_product(&mut tx, &req).await {
         Ok(mut product) => {
-            tx.commit().await.unwrap();
             let event = ProductEvent {
                 tenant_id: tenant.tenant_id,
                 event_type: "product.created".to_string(),
@@ -391,7 +390,6 @@ pub async fn update_product(
         .await
     {
         Ok(mut p) => {
-            tx.commit().await.unwrap();
             let event = ProductEvent {
                 tenant_id: tenant.tenant_id,
                 event_type: "product.updated".to_string(),
@@ -474,7 +472,6 @@ pub async fn delete_product(
 
     match repo.delete_product(&mut tx, supplier_id, product_id).await {
         Ok(rows) if rows > 0 => {
-            tx.commit().await.unwrap();
             let event = ProductEvent {
                 tenant_id: tenant.tenant_id,
                 event_type: "product.deleted".to_string(),
@@ -629,7 +626,10 @@ pub async fn search_products(
                 supplier_id: supplier_id.unwrap_or_default(),
                 ..Default::default()
             };
-            redis_pub.publish_async("product.searched", event);
+            let event_val = serde_json::to_value(&event).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "product.searched", event_val).await;
+            let _ = tx.commit().await;
+
 
             HttpResponse::Ok().json(rows)
         },
@@ -678,7 +678,6 @@ pub async fn bulk_create(
 
     match repo.bulk_create(&mut tx, &req.products).await {
         Ok(created) => {
-            tx.commit().await.unwrap();
             for p in &created {
                 let event = ProductEvent {
                     tenant_id: tenant.tenant_id,
@@ -754,7 +753,6 @@ pub async fn register_product_asset(
         .await
     {
         Ok(asset) => {
-            tx.commit().await.unwrap();
             HttpResponse::Created().json(asset)
         }
         Err(sqlx::Error::RowNotFound) => HttpResponse::NotFound().body("Product not found"),
@@ -862,7 +860,6 @@ pub async fn delete_product_asset(
     {
         Ok(0) => HttpResponse::NotFound().body("Asset not found"),
         Ok(_) => {
-            tx.commit().await.unwrap();
             HttpResponse::Ok().body("Asset deleted")
         }
         Err(e) => {

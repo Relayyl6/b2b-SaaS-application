@@ -107,6 +107,8 @@ async fn main() -> std::io::Result<()> {
         }
     };
 
+    platform::streams::start_outbox_worker(pool.clone(), redis_pub.publisher.clone());
+
     reservation_worker::start_reservation_expiration_worker(pool.clone(), redis_pub.clone()).await;
     reservation_worker::start_reservation_command_worker(pool.clone(), redis_pub.clone()).await;
 

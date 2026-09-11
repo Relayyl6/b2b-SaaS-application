@@ -110,7 +110,7 @@ pub async fn create_inventory(
 
     match InventoryRepo::create_inventory_item(&mut *tx, &req).await {
         Ok(item) => {
-            tx.commit().await.unwrap();
+            
             
             // Advanced Logic: Emit domain event for creation
             let event = StockUpdateEvent {
@@ -129,10 +129,11 @@ pub async fn create_inventory(
                 warehouse_location: Some("Main Warehouse".to_string()),
             };
 
-            redis_pub.publish_async("inventory.created", event.clone());
-            redis_pub.publish_async("inventory.updated", event.clone());
+            let event_val = serde_json::to_value(&event).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.created", event_val.clone()).await;
+            let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.updated", event_val.clone()).await;
             if event.low_stock {
-                redis_pub.publish_async("inventory.lowstock", event);
+                let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.lowstock", event_val.clone()).await;
             }
 
             // Invalidate cache
@@ -141,6 +142,7 @@ pub async fn create_inventory(
                 let _: Result<(), _> = conn.del(cache_key).await;
             }
 
+            let _ = tx.commit().await;
             HttpResponse::Created().json(item)
         }
         Err(err) => {
@@ -218,7 +220,6 @@ pub async fn update_stock(
 
     match InventoryRepo::update_stock(&mut *tx, supplier_id, &req).await {
         Ok(inventory) => {
-            tx.commit().await.unwrap();
             let low_stock = inventory.quantity <= inventory.low_stock_threshold;
 
             // Expanded event payload to reflect possible new product fields
@@ -239,9 +240,10 @@ pub async fn update_stock(
             };
 
             // Publish to Redis channels
-            redis_pub.publish_async("inventory.updated", event.clone());
+            let event_val = serde_json::to_value(&event).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.updated", event_val.clone()).await;
             if low_stock {
-                redis_pub.publish_async("inventory.lowstock", event.clone());
+                let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.lowstock", event_val.clone()).await;
             }
 
             // Invalidate cache for this supplier

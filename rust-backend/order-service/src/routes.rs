@@ -112,7 +112,6 @@ pub async fn create_order(
     .fetch_one(&mut *tx)
     .await;
 
-    let _ = tx.commit().await;
 
     match result {
         Ok(order) => {
@@ -145,7 +144,7 @@ pub async fn create_order(
             };
 
             // Start the distributed saga
-            if let Err(e) = crate::redis_sub::start_saga(&pool, order.id).await {
+            if let Err(e) = crate::redis_sub::start_saga(&mut tx, order.id).await {
                 eprintln!("Failed to start saga for order {}: {}", order.id, e);
             }
 
@@ -156,9 +155,11 @@ pub async fn create_order(
                     event_type: "inventory.reserve_command".to_string(),
                     ..event.clone()
                 };
-                redis_pub.publish_async("inventory.reserve_command", reserve_event);
+                let reserve_event_val = serde_json::to_value(&reserve_event).unwrap();
+                let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.reserve_command", reserve_event_val).await;
             }
 
+            let _ = tx.commit().await;
             HttpResponse::Created().json(serde_json::json!({
                 "message": "Order successfully created",
                 "id": order,
@@ -318,7 +319,6 @@ pub async fn update_status(
             .execute(&mut *tx)
             .await;
 
-            let _ = tx.commit().await;
 
             match order.status {
                 OrderStatus::Failed => {
@@ -339,13 +339,15 @@ pub async fn update_status(
                         event_type: "inventory.release_command".to_string(),
                         ..fail_event.clone()
                     };
-                    redis_pub.publish_async("inventory.release_command", release_cmd);
+                    let release_cmd_val = serde_json::to_value(&release_cmd).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.release_command", release_cmd_val).await;
 
                     let refund_cmd = OrderEvent {
                         event_type: "payment.refund_command".to_string(),
                         ..fail_event.clone()
                     };
-                    redis_pub.publish_async("payment.refund_command", refund_cmd);
+                    let refund_cmd_val = serde_json::to_value(&refund_cmd).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "payment.refund_command", refund_cmd_val).await;
 
                     println!("Order {} failed", order.id);
                 }
@@ -368,7 +370,8 @@ pub async fn update_status(
                         event_type: "logistics.shipment_preparation_command".to_string(),
                         ..conf_event.clone()
                     };
-                    redis_pub.publish_async("logistics.shipment_preparation_command", ship_cmd);
+                    let ship_cmd_val = serde_json::to_value(&ship_cmd).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "logistics.shipment_preparation_command", ship_cmd_val).await;
 
                     println!("Order {} confirmed", order.id);
                 }
@@ -391,13 +394,15 @@ pub async fn update_status(
                         event_type: "inventory.release_command".to_string(),
                         ..cancel_event.clone()
                     };
-                    redis_pub.publish_async("inventory.release_command", release_cmd);
+                    let release_cmd_val = serde_json::to_value(&release_cmd).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "inventory.release_command", release_cmd_val).await;
 
                     let refund_cmd = OrderEvent {
                         event_type: "payment.refund_command".to_string(),
                         ..cancel_event.clone()
                     };
-                    redis_pub.publish_async("payment.refund_command", refund_cmd);
+                    let refund_cmd_val = serde_json::to_value(&refund_cmd).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "payment.refund_command", refund_cmd_val).await;
 
                     println!("Order {} cancelled", order.id);
                 }
@@ -424,7 +429,8 @@ pub async fn update_status(
                         event_type: "order.delivered".to_string(),
                         ..review_cmd.clone()
                     };
-                    redis_pub.publish_async("order.delivered", del_event);
+                    let del_event_val = serde_json::to_value(&del_event).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "order.delivered", del_event_val).await;
                     println!("Order {} delivered (Soft deleted)", order.id);
                 }
 
@@ -439,7 +445,8 @@ pub async fn update_status(
                         timestamp: Utc::now(),
                         ..Default::default()
                     };
-                    redis_pub.publish_async("order.pending", pending_event);
+                    let pending_event_val = serde_json::to_value(&pending_event).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "order.pending", pending_event_val).await;
                     println!("Order {} set to Pending", order.id);
                 }
 
@@ -455,7 +462,8 @@ pub async fn update_status(
                         timestamp: Utc::now(),
                         ..Default::default()
                     };
-                    redis_pub.publish_async("order.shipped", shipped_event);
+                    let shipped_event_val = serde_json::to_value(&shipped_event).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "order.shipped", shipped_event_val).await;
                     println!("Order {} shipped", order.id);
                 }
 
@@ -471,7 +479,8 @@ pub async fn update_status(
                         timestamp: Utc::now(),
                         ..Default::default()
                     };
-                    redis_pub.publish_async("order.refunded", refunded_event);
+                    let refunded_event_val = serde_json::to_value(&refunded_event).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "order.refunded", refunded_event_val).await;
                     println!("Order {} refunded", order.id);
                 }
 
@@ -486,7 +495,8 @@ pub async fn update_status(
                         timestamp: Utc::now(),
                         ..Default::default()
                     };
-                    redis_pub.publish_async("order.processing", proc_event);
+                    let proc_event_val = serde_json::to_value(&proc_event).unwrap();
+                    let _ = platform::streams::insert_outbox_event(&mut tx, "order.processing", proc_event_val).await;
                     println!("Order {} is processing", order.id);
                 }
 
@@ -496,6 +506,7 @@ pub async fn update_status(
             }
 
             // Response
+            let _ = tx.commit().await;
             HttpResponse::Ok().json(serde_json::json!({
                 "message": "Order status updated",
                 "status": order
@@ -585,7 +596,6 @@ pub async fn delete_order(
         .execute(&mut *tx)
         .await;
 
-    let _ = tx.commit().await;
 
     match result {
         Ok(row) if row.rows_affected() > 0 => {
@@ -599,7 +609,8 @@ pub async fn delete_order(
                 timestamp: Utc::now(),
                 ..Default::default()
             };
-            redis_pub.publish_async("order.deleted", event);
+            let event_val = serde_json::to_value(&event).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "order.deleted", event_val).await;
             HttpResponse::Ok().body("Order deleted successfully")
         }
         Ok(_) => HttpResponse::NotFound().body("Not found"),

@@ -2,7 +2,7 @@ use platform::streams::StreamPublisher;
 
 #[derive(Clone)]
 pub struct RedisPublisher {
-    publisher: StreamPublisher,
+    pub publisher: StreamPublisher,
 }
 
 impl RedisPublisher {

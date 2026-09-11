@@ -41,14 +41,14 @@ pub struct OrderSaga {
 }
 
 pub async fn start_saga(
-    pool: &PgPool,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     order_id: uuid::Uuid,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     sqlx::query(
         "INSERT INTO order_sagas (order_id, payment_status, inventory_status, status) VALUES ($1, 'pending', 'pending', 'running') ON CONFLICT (order_id) DO NOTHING",
     )
     .bind(order_id)
-    .execute(pool)
+    .execute(&mut **tx)
     .await?;
     Ok(())
 }
