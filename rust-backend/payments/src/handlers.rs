@@ -33,9 +33,9 @@ pub async fn create_payment_intent(
 
     req.provider = Some("stripe".to_string());
 
-let pool = db_router.get_pool(&tenant).await.map_err(|_| PaymentsError::InternalError)?;
-    let mut tx = pool.begin().await.map_err(|_| PaymentsError::InternalError)?;
-    tenant.apply_rls(&mut *tx).await.map_err(|_| PaymentsError::InternalError)?;
+let pool = db_router.get_pool(&tenant).await.map_err(|_e| PaymentsError::InternalError)?;
+    let mut tx = pool.begin().await.map_err(|_e: sqlx::Error| PaymentsError::InternalError)?;
+    tenant.apply_rls(&mut *tx).await.map_err(|_e: sqlx::Error| PaymentsError::InternalError)?;
 
     let intent = match PaymentRepo::create_intent(&mut *tx, &tenant.tenant_id, &req).await {
         Ok(i) => i,
@@ -265,9 +265,9 @@ pub async fn refund_payment_endpoint(
 ) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
     let id = path.into_inner();
-    let pool = db_router.get_pool(&tenant).await.map_err(|_| PaymentsError::InternalError)?;
-    let mut tx = pool.begin().await.map_err(|_| PaymentsError::InternalError)?;
-    tenant.apply_rls(&mut *tx).await.map_err(|_| PaymentsError::InternalError)?;
+    let pool = db_router.get_pool(&tenant).await.map_err(|_e| PaymentsError::InternalError)?;
+    let mut tx = pool.begin().await.map_err(|_e: sqlx::Error| PaymentsError::InternalError)?;
+    tenant.apply_rls(&mut *tx).await.map_err(|_e: sqlx::Error| PaymentsError::InternalError)?;
 
     let intent = match PaymentRepo::get(&mut *tx, id).await {
         Ok(i) => i,
@@ -277,7 +277,7 @@ pub async fn refund_payment_endpoint(
     if let Some(stripe_id) = &intent.provider_reference {
         match stripe_client.refund_payment(stripe_id, None, Some(&id.to_string())).await {
             Ok(_) => { 
-                tx.commit().await.map_err(|_| PaymentsError::InternalError)?;
+                tx.commit().await.map_err(|_e: sqlx::Error| PaymentsError::InternalError)?;
             },
             Err(_) => return Err(PaymentsError::InternalError),
         }
@@ -308,9 +308,9 @@ pub async fn transfer_payment_endpoint(
 ) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
     let id = path.into_inner();
-    let pool = db_router.get_pool(&tenant).await.map_err(|_| PaymentsError::InternalError)?;
-    let mut tx = pool.begin().await.map_err(|_| PaymentsError::InternalError)?;
-    tenant.apply_rls(&mut *tx).await.map_err(|_| PaymentsError::InternalError)?;
+    let pool = db_router.get_pool(&tenant).await.map_err(|_e| PaymentsError::InternalError)?;
+    let mut tx = pool.begin().await.map_err(|_e: sqlx::Error| PaymentsError::InternalError)?;
+    tenant.apply_rls(&mut *tx).await.map_err(|_e: sqlx::Error| PaymentsError::InternalError)?;
 
     let intent = match PaymentRepo::get(&mut *tx, id).await {
         Ok(i) => i,

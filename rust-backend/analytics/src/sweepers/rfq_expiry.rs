@@ -25,22 +25,29 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
         "quoted".to_string(),
     ];
 
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         r#"
         SELECT id, tenant_id, rfq_number, status, expires_at
         FROM rfq_requests
         WHERE expires_at <= NOW()
           AND status = ANY($1)
         LIMIT 500
-        "#,
-        &expirable_statuses as &[String],
+        "#
     )
+    .bind(&expirable_statuses as &[String])
     .fetch_all(pool)
     .await?;
 
     let mut count: u64 = 0;
 
     for row in rows {
+        use sqlx::Row;
+        let id: Uuid = row.get("id");
+        let tenant_id: Uuid = row.get("tenant_id");
+        let rfq_number: String = row.get("rfq_number");
+        let status: String = row.get("status");
+        let expires_at: Option<chrono::DateTime<Utc>> = row.get("expires_at");
+
         let mut tx = pool.begin().await?;
 
         // Update status to expired
@@ -51,7 +58,7 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
             WHERE id = $1 AND status = ANY($2)
             "#
         )
-        .bind(row.id)
+        .bind(id)
         .bind(&expirable_statuses as &[String])
         .execute(&mut *tx)
         .await?;
@@ -69,20 +76,20 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
             VALUES (gen_random_uuid(), $1, 'auto_expired', $2, 'expired', NOW())
             "#
         )
-        .bind(row.id)
-        .bind(row.status.clone())
+        .bind(id)
+        .bind(status.clone())
         .execute(&mut *tx)
         .await
         .ok(); // Non-critical — don't fail the sweep if audit log insert fails
 
         // Insert outbox event
         let payload = serde_json::json!({
-            "rfq_id": row.id,
-            "tenant_id": row.tenant_id,
-            "rfq_number": row.rfq_number,
-            "previous_status": row.status,
+            "rfq_id": id,
+            "tenant_id": tenant_id,
+            "rfq_number": rfq_number,
+            "previous_status": status,
             "new_status": "expired",
-            "expires_at": row.expires_at,
+            "expires_at": expires_at,
             "timestamp": Utc::now()
         });
 

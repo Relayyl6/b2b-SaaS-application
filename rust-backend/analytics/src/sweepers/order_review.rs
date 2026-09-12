@@ -18,7 +18,7 @@ pub async fn sweep_review_prompts(pool: PgPool) {
 async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
     // Fetch delivered orders that need a review prompt
     // Note: If `review_prompted` column doesn't exist yet, this migration adds it
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         r#"
         SELECT id, tenant_id, user_id, supplier_id
         FROM orders
@@ -26,7 +26,7 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
           AND delivered_at <= NOW() - INTERVAL '48 hours'
           AND review_prompted = false
         LIMIT 200
-        "#,
+        "#
     )
     .fetch_all(pool)
     .await?;
@@ -34,12 +34,19 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let mut count: u64 = 0;
 
     for row in rows {
+        use sqlx::Row;
+        use uuid::Uuid;
+        let id: Uuid = row.get("id");
+        let tenant_id: Uuid = row.get("tenant_id");
+        let user_id: Uuid = row.get("user_id");
+        let supplier_id: Option<Uuid> = row.try_get("supplier_id").unwrap_or(None);
+
         let mut tx = pool.begin().await?;
 
         let updated = sqlx::query(
             "UPDATE orders SET review_prompted = true WHERE id = $1 AND review_prompted = false"
         )
-        .bind(row.id)
+        .bind(id)
         .execute(&mut *tx)
         .await?;
 
@@ -49,10 +56,10 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
         }
 
         let payload = serde_json::json!({
-            "tenant_id": row.tenant_id,
-            "order_id": row.id,
-            "user_id": row.user_id,
-            "supplier_id": row.supplier_id,
+            "tenant_id": tenant_id,
+            "order_id": id,
+            "user_id": user_id,
+            "supplier_id": supplier_id,
             "timestamp": Utc::now()
         });
 

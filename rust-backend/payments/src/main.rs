@@ -1,6 +1,7 @@
 mod db;
 mod handlers;
 mod models;
+mod errors;
 mod routes;
 mod redis_sub;
 mod stripe;
