@@ -286,11 +286,11 @@ impl RecommendationService {
         product_name: &str,
         product_description: &str,
         category: &str,
-    ) -> Result<(), crate::errors::AppError> {
+    ) -> Result<(), platform::errors::AppError> {
         let text = format!("{} {} {}", product_name, product_description, category);
         
         let embeddings = self.ml_service.get_text_embedding(&text).await
-            .map_err(|e| crate::errors::AppError::Internal)?;
+            .map_err(|e| platform::errors::AppError::Internal)?;
         
         let vec_str = serde_json::to_string(&embeddings).unwrap_or_else(|_| "[]".to_string());
         
@@ -307,7 +307,7 @@ impl RecommendationService {
         .bind(&vec_str)
         .execute(&self.pool)
         .await
-        .map_err(crate::errors::AppError::Database)?;
+        .map_err(platform::errors::AppError::Database)?;
         
         tracing::info!(product_id = %product_id, "Product embedding synced");
         Ok(())
