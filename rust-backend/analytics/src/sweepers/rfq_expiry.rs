@@ -101,9 +101,9 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
         count += 1;
 
         info!(
-            rfq_id = %row.id,
-            rfq_number = %row.rfq_number,
-            tenant_id = %row.tenant_id,
+            rfq_id = %id,
+            rfq_number = %rfq_number,
+            tenant_id = %tenant_id,
             "RFQ auto-expired by sweeper"
         );
     }
