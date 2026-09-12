@@ -163,7 +163,7 @@ pub async fn payment_webhook(
     let pool = db_router.shared_pool();
     sqlx::query("INSERT INTO payment_webhook_log (raw_payload) VALUES ($1)")
         .bind(body.to_vec() as Vec<u8>)
-        .execute(&pool)
+        .execute(pool)
         .await
         .ok(); // best-effort log, don't fail the request
 
