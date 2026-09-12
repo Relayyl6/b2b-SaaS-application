@@ -25,7 +25,7 @@ impl PaymentRepo {
             INSERT INTO payment_intents (
                 tenant_id, idempotency_key, order_id, user_id, supplier_id, product_id, quantity, amount, currency, provider, metadata
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, 'NGN'), COALESCE($10, 'manual'), COALESCE($11, '{}'::jsonb))
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, 'USD'), COALESCE($10, 'manual'), COALESCE($11, '{}'::jsonb))
             ON CONFLICT(idempotency_key) DO UPDATE SET updated_at = payment_intents.updated_at
             RETURNING *
             "#,

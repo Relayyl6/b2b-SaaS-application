@@ -4,6 +4,8 @@ mod models;
 mod routes;
 mod redis_sub;
 mod stripe;
+mod ledger;
+mod worker;
 
 use actix_web::{web, App, HttpServer};
 use dotenvy::dotenv;
@@ -91,6 +93,9 @@ async fn main() -> std::io::Result<()> {
         Some(url) => StreamPublisher::new(&url).unwrap_or_else(|_| StreamPublisher::noop()),
         None => StreamPublisher::noop(),
     });
+
+    platform::streams::start_outbox_worker(pool.clone(), publisher.get_ref().clone());
+    crate::worker::webhook_processor::start_webhook_processor(pool.clone());
 
     let repo_clone = repo.clone();
     tokio::spawn(async move {

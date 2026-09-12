@@ -8,6 +8,7 @@ mod models;
 mod provider;
 mod redis_sub;
 mod worker;
+pub mod webhooks;
 
 use actix_web::{web, App, HttpServer};
 use dotenvy::dotenv;
@@ -79,6 +80,10 @@ async fn main() -> std::io::Result<()> {
     );
 
     worker::start_delivery_worker(pool.clone(), provider.clone(), dlq_publisher.clone()).await;
+
+    crate::webhooks::start_webhook_worker(pool.clone()).await;
+    let amqp_url = std::env::var("AMQP_URL").ok();
+    crate::worker::start_dlq_consumer(pool.clone(), amqp_url).await;
 
     if redis_url.is_some() {
         let pool_clone = pool.clone();

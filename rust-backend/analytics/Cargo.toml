@@ -32,7 +32,6 @@ utoipa-swagger-ui.workspace = true
 sha2.workspace = true
 cron = "0.17.0"
 rand = "0.8"
-apalis = "0.5"
-apalis-sql = { version = "0.5", features = ["postgres"] }
+tokio-cron-scheduler = { workspace = true }
 
 

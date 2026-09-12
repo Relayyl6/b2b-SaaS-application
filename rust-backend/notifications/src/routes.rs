@@ -40,4 +40,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             "/notification-preferences/user/{user_id}",
             web::put().to(handlers::update_preferences),
         );
+
+    cfg.route("/webhook-registrations", web::post().to(crate::webhooks::register_webhook));
+    cfg.route("/webhook-registrations", web::get().to(crate::webhooks::list_webhooks));
+    cfg.route("/webhook-registrations/{id}", web::delete().to(crate::webhooks::delete_webhook));
 }

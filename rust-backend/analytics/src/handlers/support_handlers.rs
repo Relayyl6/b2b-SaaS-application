@@ -931,6 +931,19 @@ impl SupportTriageService {
         };
         
         info!("Publishing ticket.routed event for ticket {}: {:?}", ticket_id, event);
+        
+        let payload = serde_json::to_value(response).unwrap_or_default();
+        let mut tx = self.pool.begin().await.map_err(AppError::Database)?;
+        
+        platform::streams::insert_outbox_event(
+            &mut *tx,
+            "support.ticket_triaged",
+            payload,
+        )
+        .await
+        .map_err(|e| AppError::Internal)?;
+        
+        tx.commit().await.map_err(AppError::Database)?;
 
         Ok(())
     }
@@ -945,6 +958,42 @@ impl SupportTriageService {
             "Sending notification for ticket {}: team={}, priority={}, sentiment={:?}",
             ticket_id, response.assigned_team, response.priority, response.sentiment_analysis.sentiment_type
         );
+
+        let notifications_url = std::env::var("NOTIFICATIONS_SERVICE_URL")
+            .unwrap_or_else(|_| "http://localhost:3010".to_string());
+        
+        let client = reqwest::Client::new();
+        
+        let body = serde_json::json!({
+            "event_type": "support.ticket_triaged",
+            "channel": "in_app",
+            "priority": "high",
+            "subject": format!("Support ticket assigned: {}", response.category),
+            "body": response.suggested_response.as_deref().unwrap_or("Your support request has been received and is being reviewed."),
+            "payload": {
+                "ticket_id": ticket_id,
+                "category": response.category,
+                "assigned_team": response.assigned_team,
+                "priority": response.priority
+            }
+        });
+        
+        match client
+            .post(format!("{}/notifications", notifications_url))
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                tracing::info!("Support triage notification sent");
+            }
+            Ok(resp) => {
+                tracing::warn!(status = %resp.status(), "Notifications service returned non-2xx");
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed to reach notifications service");
+            }
+        }
 
         Ok(())
     }

@@ -67,3 +67,77 @@ mod tests {
         start_delivery_worker(pool, provider, dlq).await;
     }
 }
+
+pub async fn start_dlq_consumer(
+    pool: sqlx::PgPool,
+    amqp_url: Option<String>,
+) {
+    let Some(url) = amqp_url else {
+        tracing::warn!("AMQP not configured — DLQ consumer not started");
+        return;
+    };
+
+    tokio::spawn(async move {
+        loop {
+            match try_consume_dlq(&pool, &url).await {
+                Ok(()) => {}
+                Err(e) => {
+                    tracing::error!(error = %e, "DLQ consumer error, retrying in 10s");
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                }
+            }
+        }
+    });
+}
+
+async fn try_consume_dlq(
+    pool: &sqlx::PgPool,
+    amqp_url: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use lapin::{
+        options::*, types::FieldTable, Connection, ConnectionProperties,
+    };
+
+    let conn = Connection::connect(amqp_url, ConnectionProperties::default()).await?;
+    let channel = conn.create_channel().await?;
+
+    let mut consumer = channel
+        .basic_consume(
+            "notifications_retry_queue",
+            "notifications-dlq-consumer",
+            BasicConsumeOptions::default(),
+            FieldTable::default(),
+        )
+        .await?;
+
+    tracing::info!("DLQ consumer connected and consuming from notifications_retry_queue");
+
+    while let Some(delivery) = futures_util::StreamExt::next(&mut consumer).await {
+        let delivery = delivery?;
+        let data = &delivery.data;
+
+        match serde_json::from_slice::<crate::models::Notification>(data) {
+            Ok(notification) if notification.attempts < 5 => {
+                // Reset to pending so the delivery worker picks it up
+                sqlx::query!(
+                    "UPDATE notifications SET status = 'pending' WHERE id = $1 AND status = 'failed'",
+                    notification.id
+                )
+                .execute(pool)
+                .await
+                .ok();
+                tracing::info!(notification_id = %notification.id, "Re-queued notification from DLQ");
+            }
+            Ok(notification) => {
+                tracing::warn!(notification_id = %notification.id, "Notification exhausted max retries, leaving as failed");
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to deserialise DLQ message");
+            }
+        }
+
+        delivery.ack(BasicAckOptions::default()).await?;
+    }
+
+    Ok(())
+}

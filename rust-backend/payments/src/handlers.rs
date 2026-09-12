@@ -5,6 +5,7 @@ use platform::{streams::StreamPublisher, tenant::TenantContext, db_router::Dynam
 use uuid::Uuid;
 
 use crate::db::PaymentRepo;
+use crate::errors::PaymentsError;
 use crate::models::{
     CreatePaymentIntentRequest, PaymentEvent, PaymentIntent, PaymentStatus, PaymentWebhook,
 };
@@ -23,28 +24,28 @@ use crate::stripe::StripeClient;
 pub async fn create_payment_intent(
     tenant: actix_web::web::ReqData<TenantContext>,
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    publisher: web::Data<StreamPublisher>,
+    _publisher: web::Data<StreamPublisher>,
     mut req: web::Json<CreatePaymentIntentRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
     let amount_cents = req.amount;
     let currency = req.currency.clone().unwrap_or_else(|| "usd".to_string());
 
     req.provider = Some("stripe".to_string());
 
-let pool = db_router.get_pool(&tenant).await.unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    tenant.apply_rls(&mut *tx).await.unwrap();
+let pool = db_router.get_pool(&tenant).await.map_err(|_| PaymentsError::InternalError)?;
+    let mut tx = pool.begin().await.map_err(|_| PaymentsError::InternalError)?;
+    tenant.apply_rls(&mut *tx).await.map_err(|_| PaymentsError::InternalError)?;
 
     let intent = match PaymentRepo::create_intent(&mut *tx, &tenant.tenant_id, &req).await {
         Ok(i) => i,
-        Err(e) => return HttpResponse::InternalServerError().body(format!("db error: {e}")),
+        Err(_) => return Err(PaymentsError::InternalError),
     };
 
     // 2. Call Stripe
     let stripe_res = match stripe_client.create_payment_intent(amount_cents, &currency, req.metadata.clone(), &req.idempotency_key).await {
         Ok(res) => res,
-        Err(e) => return HttpResponse::InternalServerError().body(e),
+        Err(_) => return Err(PaymentsError::InternalError),
     };
 
     // 3. Update local DB with Stripe ID
@@ -58,9 +59,9 @@ let pool = db_router.get_pool(&tenant).await.unwrap();
         Ok(updated_intent) => {
             insert_payment_event(&mut tx, tenant.tenant_id, "payment.initiated", &updated_intent).await;
             let _ = tx.commit().await;
-            HttpResponse::Created().json(updated_intent)
+            Ok(HttpResponse::Created().json(updated_intent))
         }
-        Err(e) => HttpResponse::InternalServerError().body(format!("db error: {e}")),
+        Err(_) => Err(PaymentsError::InternalError),
     }
 }
 
@@ -159,6 +160,12 @@ pub async fn payment_webhook(
     let signature = req.headers().get("Stripe-Signature").and_then(|v| v.to_str().ok()).unwrap_or("");
     let payload_str = String::from_utf8_lossy(&body);
 
+    let pool = db_router.shared_pool();
+    sqlx::query!("INSERT INTO payment_webhook_log (raw_payload) VALUES ($1)", body.to_vec() as Vec<u8>)
+        .execute(&pool)
+        .await
+        .ok(); // best-effort log, don't fail the request
+
     if let Err(e) = stripe_client.verify_webhook_signature(&payload_str, signature) {
         return HttpResponse::BadRequest().body(format!("Invalid signature: {e}"));
     }
@@ -254,25 +261,28 @@ pub async fn refund_payment_endpoint(
     db_router: actix_web::web::Data<DynamicPoolRouter>,
     publisher: web::Data<StreamPublisher>,
     path: web::Path<Uuid>,
-) -> impl Responder {
+) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
     let id = path.into_inner();
-    let pool = db_router.get_pool(&tenant).await.unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    tenant.apply_rls(&mut *tx).await.unwrap();
+    let pool = db_router.get_pool(&tenant).await.map_err(|_| PaymentsError::InternalError)?;
+    let mut tx = pool.begin().await.map_err(|_| PaymentsError::InternalError)?;
+    tenant.apply_rls(&mut *tx).await.map_err(|_| PaymentsError::InternalError)?;
 
     let intent = match PaymentRepo::get(&mut *tx, id).await {
         Ok(i) => i,
-        Err(_) => return HttpResponse::NotFound().body("payment intent not found"),
+        Err(_) => return Err(PaymentsError::NotFound),
     };
 
     if let Some(stripe_id) = &intent.provider_reference {
         match stripe_client.refund_payment(stripe_id, None, Some(&id.to_string())).await {
-            Ok(_) => { tx.commit().await.unwrap(); update_status(tenant, db_router, publisher, id, PaymentStatus::Refunded).await },
-            Err(e) => HttpResponse::InternalServerError().body(format!("Stripe error: {e}")),
+            Ok(_) => { 
+                tx.commit().await.map_err(|_| PaymentsError::InternalError)?;
+            },
+            Err(_) => return Err(PaymentsError::InternalError),
         }
+        Ok(update_status(tenant, db_router, publisher, id, PaymentStatus::Refunded).await)
     } else {
-        HttpResponse::BadRequest().body("No provider reference found")
+        Err(PaymentsError::BadRequest("No provider reference found".to_string()))
     }
 }
 
@@ -294,16 +304,16 @@ pub async fn transfer_payment_endpoint(
     db_router: actix_web::web::Data<DynamicPoolRouter>,
     _publisher: web::Data<StreamPublisher>,
     path: web::Path<Uuid>,
-) -> impl Responder {
+) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
     let id = path.into_inner();
-    let pool = db_router.get_pool(&tenant).await.unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    tenant.apply_rls(&mut *tx).await.unwrap();
+    let pool = db_router.get_pool(&tenant).await.map_err(|_| PaymentsError::InternalError)?;
+    let mut tx = pool.begin().await.map_err(|_| PaymentsError::InternalError)?;
+    tenant.apply_rls(&mut *tx).await.map_err(|_| PaymentsError::InternalError)?;
 
     let intent = match PaymentRepo::get(&mut *tx, id).await {
         Ok(i) => i,
-        Err(_) => return HttpResponse::NotFound().body("payment intent not found"),
+        Err(_) => return Err(PaymentsError::NotFound),
     };
 
     // Assume 5% fee
@@ -318,48 +328,46 @@ pub async fn transfer_payment_endpoint(
         .send()
         .await;
     
-    let stripe_account_id = match supplier_resp {
+    let stripe_connect_id = match supplier_resp {
         Ok(resp) if resp.status().is_success() => {
             let json: serde_json::Value = resp.json().await.unwrap_or_default();
-            json["stripe_account_id"].as_str().unwrap_or("").to_string()
+            json["stripe_connect_id"].as_str().unwrap_or("").to_string()
         }
         _ => {
-            return HttpResponse::InternalServerError().body("Failed to retrieve supplier stripe account ID");
+            return Err(PaymentsError::InternalError);
         }
     };
-    if stripe_account_id.is_empty() {
-        return HttpResponse::BadRequest().body("Supplier has no configured Stripe account");
+    if stripe_connect_id.is_empty() {
+        return Err(PaymentsError::BadRequest("Supplier has no configured Stripe account".to_string()));
     }
 
-    match stripe_client.transfer_to_supplier(payout_amount, &intent.currency, &stripe_account_id, Some(&id.to_string())).await {
+    match stripe_client.transfer_to_supplier(payout_amount, &intent.currency, &stripe_connect_id, Some(&id.to_string())).await {
         Ok(tr_id) => {
-            // Write a double-entry ledger record
-            let res = sqlx::query(
-                "INSERT INTO payment_ledger (tenant_id, payment_intent_id, account, amount, currency, entry_type) VALUES ($1, $2, $3, $4, $5, 'debit'), ($1, $2, $6, $4, $5, 'credit')"
-            )
-            .bind(tenant.tenant_id)
-            .bind(intent.id)
-            .bind("platform")
-            .bind(payout_amount)
-            .bind(&intent.currency)
-            .bind(intent.supplier_id.to_string())
-            .execute(&mut *tx)
-            .await;
+            let res = crate::ledger::record_transfer(
+                &mut *tx,
+                tenant.tenant_id,
+                intent.id,
+                "platform_revenue",
+                &format!("supplier:{}", intent.supplier_id),
+                platform_fee,
+                &intent.currency,
+                &format!("Transfer to supplier {} for payment {}", intent.supplier_id, intent.id),
+            ).await;
 
-            if let Err(e) = res {
-                return HttpResponse::InternalServerError().body(format!("Failed to record ledger: {e}"));
+            if let Err(_) = res {
+                return Err(PaymentsError::InternalError);
             }
 
-            if let Err(e) = tx.commit().await {
-                return HttpResponse::InternalServerError().body(format!("Failed to commit transaction: {e}"));
+            if let Err(_) = tx.commit().await {
+                return Err(PaymentsError::InternalError);
             }
 
-            HttpResponse::Ok().json(serde_json::json!({
+            Ok(HttpResponse::Ok().json(serde_json::json!({
                 "transfer_id": tr_id,
                 "payout_amount_cents": payout_amount
-            }))
+            })))
         },
-        Err(e) => HttpResponse::InternalServerError().body(format!("Stripe error: {e}")),
+        Err(_) => Err(PaymentsError::InternalError),
     }
 }
 

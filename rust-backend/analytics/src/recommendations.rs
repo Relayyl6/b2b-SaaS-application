@@ -189,6 +189,34 @@ impl MLModelService {
         Ok(embeddings)
     }
 
+    pub async fn get_text_embedding(&self, text: &str) -> Result<Vec<f32>, RecommendationError> {
+        let request = serde_json::json!({
+            "text": text,
+            "model": "all-MiniLM-L6-v2"
+        });
+
+        let response = self.client
+            .post(&format!("{}/embed", self.model_endpoint))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
+
+        let json_result: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
+
+        let embedding: Vec<f32> = json_result["embedding"]
+            .as_array()
+            .ok_or_else(|| RecommendationError::ExternalService("Missing embedding array".to_string()))?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|f| f as f32))
+            .collect();
+
+        Ok(embedding)
+    }
+
     pub async fn get_similarity(
         &self,
         source_id: Uuid,
@@ -249,6 +277,40 @@ impl RecommendationService {
             ml_service: MLModelService::new(model_endpoint),
             cache: CacheService::new(),
         }
+    }
+
+    pub async fn sync_product_embedding(
+        &self,
+        tenant_id: uuid::Uuid,
+        product_id: uuid::Uuid,
+        product_name: &str,
+        product_description: &str,
+        category: &str,
+    ) -> Result<(), crate::errors::AppError> {
+        let text = format!("{} {} {}", product_name, product_description, category);
+        
+        let embeddings = self.ml_service.get_text_embedding(&text).await
+            .map_err(|e| crate::errors::AppError::Internal)?;
+        
+        let vec_str = serde_json::to_string(&embeddings).unwrap_or_else(|_| "[]".to_string());
+        
+        sqlx::query(
+            r#"
+            INSERT INTO product_ml_features (product_id, tenant_id, feature_vector, updated_at)
+            VALUES ($1, $2, $3::vector, NOW())
+            ON CONFLICT (product_id, tenant_id)
+            DO UPDATE SET feature_vector = EXCLUDED.feature_vector, updated_at = NOW()
+            "#,
+        )
+        .bind(product_id)
+        .bind(tenant_id)
+        .bind(&vec_str)
+        .execute(&self.pool)
+        .await
+        .map_err(crate::errors::AppError::Database)?;
+        
+        tracing::info!(product_id = %product_id, "Product embedding synced");
+        Ok(())
     }
 
     // Fix 3: collaborative_filtering with correlated subquery and feature check

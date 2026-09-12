@@ -62,6 +62,7 @@ pub const EVENTS: &[&str] = &[
 pub async fn run_redis_consumer(
     pool: PgPool,
     redis_client: web::Data<redis::Client>,
+    recommendation_service: std::sync::Arc<crate::recommendations::RecommendationService>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL must be set in environment")?;
     let consumer = env::var("CONSUMER_NAME").unwrap_or_else(|_| "analytics-worker-1".to_string());
@@ -76,6 +77,7 @@ pub async fn run_redis_consumer(
         move |envelope| {
             let pool = pool.clone();
             let redis_client = redis_client.clone();
+            let rec_service = recommendation_service.clone();
             async move {
                 let event_type = envelope.event_type.clone();
                 let mut analytics_event: AnalyticsEvent = match serde_json::from_value(envelope.payload) {
@@ -101,6 +103,20 @@ pub async fn run_redis_consumer(
                     return Ok(());
                 }
                 analytics_event.tenant_id = tenant_id;
+
+                if event_type == "product.created" || event_type == "product.updated" {
+                    if let (Some(product_id), Some(tenant_id)) = (analytics_event.product_id, analytics_event.tenant_id) {
+                        let rec_service = rec_service.clone();
+                        let name = analytics_event.name.clone().unwrap_or_default();
+                        let desc = analytics_event.description.clone().unwrap_or_default();
+                        let cat  = analytics_event.category.clone().unwrap_or_default();
+                        tokio::spawn(async move {
+                            if let Err(e) = rec_service.sync_product_embedding(tenant_id, product_id, &name, &desc, &cat).await {
+                                tracing::warn!(error = %e, product_id = %product_id, "Failed to sync product embedding");
+                            }
+                        });
+                    }
+                }
 
                 let event = match Event::new(analytics_event) {
                     Ok(ev) => ev,

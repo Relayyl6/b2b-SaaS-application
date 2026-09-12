@@ -485,6 +485,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
         let pool = app_state.pool.clone();
         let redis = app_state.redis_client.clone();
         let status = app_state.status.clone();
+        let recommendation_service = app_state.recommendation_service.clone();
 
         tokio::spawn(async move {
             info!("RedisConsumer starting...");
@@ -492,6 +493,7 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
                 match analytics::worker::redis_consumer::run_redis_consumer(
                     pool.as_ref().clone(),
                     web::Data::from(redis.clone()),
+                    recommendation_service.clone(),
                 )
                 .await
                 {
@@ -562,9 +564,62 @@ async fn spawn_workers(app_state: &AppState, config: &Config) {
         });
     }
 
+    // Worker 5: Cron Scheduler (Sweepers)
+    {
+        let pool = app_state.pool.clone();
+        tokio::spawn(async move {
+            use tokio_cron_scheduler::{Job, JobScheduler};
+            
+            let sched = JobScheduler::new().await.expect("Failed to create job scheduler");
+
+            // RFQ expiry — every 5 minutes
+            let pool_rfq = pool.clone();
+            sched.add(
+                Job::new_async("0 */5 * * * *", move |_, _| {
+                    let p = pool_rfq.clone();
+                    Box::pin(async move {
+                        crate::sweepers::rfq_expiry::sweep_expired_rfqs(p.as_ref().clone()).await;
+                    })
+                })
+                .expect("Failed to create RFQ expiry job"),
+            )
+            .await
+            .expect("Failed to add RFQ expiry job");
+
+            // Order review prompts — every 30 minutes
+            let pool_review = pool.clone();
+            sched.add(
+                Job::new_async("0 */30 * * * *", move |_, _| {
+                    let p = pool_review.clone();
+                    Box::pin(async move {
+                        crate::sweepers::order_review::sweep_review_prompts(p.as_ref().clone()).await;
+                    })
+                })
+                .expect("Failed to create review prompt job"),
+            )
+            .await
+            .expect("Failed to add review prompt job");
+
+            // Campaign deactivation — every hour
+            let pool_campaign = pool.clone();
+            sched.add(
+                Job::new_async("0 0 * * * *", move |_, _| {
+                    let p = pool_campaign.clone();
+                    Box::pin(async move {
+                        crate::sweepers::campaign_deactivation::sweep_expired_campaigns(p.as_ref().clone()).await;
+                    })
+                })
+                .expect("Failed to create campaign deactivation job"),
+            )
+            .await
+            .expect("Failed to add campaign deactivation job");
+
+            sched.start().await.expect("Failed to start job scheduler");
+        });
+    }
+
     info!("All background workers spawned");
 }
-
 
 
 // ============================================================================

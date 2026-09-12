@@ -124,6 +124,33 @@ pub async fn listen_to_redis_events(
                 }
 
                 for channel in active_channels {
+                    let recipient = if channel == NotificationChannel::Email {
+                        if let Some(uid) = event.user_id {
+                            match crate::db::resolve_user_email(&mut *tx, tenant_id, uid).await {
+                                Ok(Some(email)) => email,
+                                _ => format!("user:{}", uid), // graceful fallback
+                            }
+                        } else {
+                            event.recipient.clone().unwrap_or_default()
+                        }
+                    } else if channel == NotificationChannel::Sms {
+                        if let Some(uid) = event.user_id {
+                            match crate::db::resolve_user_phone(&mut *tx, tenant_id, uid).await {
+                                Ok(Some(phone)) => phone,
+                                _ => format!("user:{}", uid), // graceful fallback
+                            }
+                        } else {
+                            event.recipient.clone().unwrap_or_default()
+                        }
+                    } else {
+                        // Other channels: use existing logic
+                        event.recipient.clone().unwrap_or_else(|| {
+                            event.user_id.map(|u| format!("user:{}", u))
+                                .or_else(|| event.supplier_id.map(|s| format!("supplier:{}", s)))
+                                .unwrap_or_default()
+                        })
+                    };
+
                     let req = CreateNotificationRequest {
                         user_id: event.user_id,
                         supplier_id: event.supplier_id,
@@ -131,7 +158,7 @@ pub async fn listen_to_redis_events(
                         event_type: Some(envelope.event_type.clone()),
                         channel,
                         priority: Some(priority.clone()),
-                        recipient: Some(recipient.clone()),
+                        recipient: Some(recipient),
                         subject: subject.clone(),
                         body: body.clone(),
                         payload: Some(event.payload.clone()),
@@ -145,6 +172,18 @@ pub async fn listen_to_redis_events(
                             eprintln!("Failed to create notification for channel: {}", e);
                             metrics::inc_event("notifications", &envelope.stream, &envelope.event_type, "error");
                         }
+                    }
+                }
+
+                // Call webhook fanout
+                if let Ok(event_payload_value) = serde_json::to_value(&event.payload) {
+                    if let Err(e) = crate::webhooks::fanout_webhook_deliveries(
+                        &pool,
+                        tenant_id,
+                        &envelope.event_type,
+                        &event_payload_value,
+                    ).await {
+                        tracing::warn!(error = %e, "Webhook fanout failed for event {}", envelope.event_type);
                     }
                 }
 
