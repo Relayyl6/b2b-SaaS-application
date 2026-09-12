@@ -14,13 +14,13 @@ pub async fn sweep_expired_campaigns(pool: PgPool) {
 }
 
 async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query!(
+    let result = sqlx::query(
         r#"
         UPDATE crm_campaigns
         SET status = 'completed', updated_at = NOW()
         WHERE end_date < NOW()
           AND status = 'active'
-        "#,
+        "#
     )
     .execute(pool)
     .await?;

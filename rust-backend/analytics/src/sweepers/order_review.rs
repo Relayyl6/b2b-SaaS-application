@@ -36,10 +36,10 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
     for row in rows {
         let mut tx = pool.begin().await?;
 
-        let updated = sqlx::query!(
-            "UPDATE orders SET review_prompted = true WHERE id = $1 AND review_prompted = false",
-            row.id,
+        let updated = sqlx::query(
+            "UPDATE orders SET review_prompted = true WHERE id = $1 AND review_prompted = false"
         )
+        .bind(row.id)
         .execute(&mut *tx)
         .await?;
 

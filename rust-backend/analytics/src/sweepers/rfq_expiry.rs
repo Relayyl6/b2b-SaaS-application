@@ -44,15 +44,15 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
         let mut tx = pool.begin().await?;
 
         // Update status to expired
-        let updated = sqlx::query!(
+        let updated = sqlx::query(
             r#"
             UPDATE rfq_requests
             SET status = 'expired', updated_at = NOW()
             WHERE id = $1 AND status = ANY($2)
-            "#,
-            row.id,
-            &expirable_statuses as &[String],
+            "#
         )
+        .bind(row.id)
+        .bind(&expirable_statuses as &[String])
         .execute(&mut *tx)
         .await?;
 
@@ -63,14 +63,14 @@ async fn run_sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
         }
 
         // Write audit log entry
-        sqlx::query!(
+        sqlx::query(
             r#"
             INSERT INTO rfq_audit_logs (id, rfq_id, action, from_status, to_status, created_at)
             VALUES (gen_random_uuid(), $1, 'auto_expired', $2, 'expired', NOW())
-            "#,
-            row.id,
-            row.status,
+            "#
         )
+        .bind(row.id)
+        .bind(row.status.clone())
         .execute(&mut *tx)
         .await
         .ok(); // Non-critical — don't fail the sweep if audit log insert fails
