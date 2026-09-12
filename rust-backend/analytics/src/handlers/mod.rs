@@ -32,10 +32,7 @@ use crate::models::*;
 use std::collections::HashMap;
 use tracing::{error, info};
 use uuid::Uuid;
-use apalis::prelude::*;
-use apalis_sql::postgres::PostgresStorage;
 use sha2::{Digest, Sha256};
-use apalis::prelude::Error;
 
 // ============================================================================
 // Constants
@@ -2507,62 +2504,6 @@ pub struct CartRecoveryJob {
     pub discount: f64,
 }
 
-// Register the job signature
-impl Job for CartRecoveryJob {
-    const NAME: &'static str = "crm::cart_recovery";
-}
-
-pub async fn process_cart_recovery_worker(
-    job: CartRecoveryJob,
-    db: Data<PgPool>,
-) -> Result<(), Error> {
-
-    let mut tx = db
-        .begin()
-        .await
-        .map_err(|e| Error::Failed(Box::new(e)))?;
-
-    // Update status to processing
-    sqlx::query("UPDATE crm_cart_recoveries SET status = 'processing', updated_at = NOW() WHERE id = $1")
-        .bind(job.recovery_id)
-        .execute(&mut *tx).await.map_err(|e| Error::Failed(Box::new(e)))?;
-
-    // Build recovery content
-    let subject = format!("{}, you left something behind! 🛒 - Save {}% on your cart", job.name, job.discount);
-    let discount_text = if job.discount > 0.0 {
-        format!("Use code SAVE{} at checkout for {}% off!", job.discount.round(), job.discount)
-    } else {
-        "Complete your purchase now!".to_string()
-    };
-
-    // [Simulate actual SMTP/SendGrid email dispatch here]
-    tracing::info!("Cart recovery email SENT to {}: {} - {}", job.email, subject, discount_text);
-
-    let follow_up_at = chrono::Utc::now() + chrono::Duration::hours(24);
-
-    // Mark as sent and schedule follow up
-    sqlx::query(
-        r#"
-        UPDATE crm_cart_recoveries 
-        SET status = 'sent', 
-            email_sent_at = NOW(),
-            follow_up_scheduled_at = $1,
-            updated_at = NOW()
-        WHERE id = $2
-        "#,
-    )
-    .bind(follow_up_at)
-    .bind(job.recovery_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e: sqlx::Error| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
-
-    tx.commit().await.map_err(|e: sqlx::Error| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
-
-    tracing::info!("Cart recovery lifecycle updated for recovery {}", job.recovery_id);
-
-    Ok(())
-}
 
 
 #[utoipa::path(

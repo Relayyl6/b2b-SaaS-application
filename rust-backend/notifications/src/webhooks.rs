@@ -45,6 +45,18 @@ pub struct RegisterWebhookRequest {
     pub events: Vec<String>,
 }
 
+#[derive(sqlx::FromRow)]
+struct DeliveryRow {
+    delivery_id: Uuid,
+    tenant_id: Uuid,
+    registration_id: Uuid,
+    event_type: String,
+    payload: Value,
+    attempts: i32,
+    endpoint_url: String,
+    secret: String,
+}
+
 /// Signs the payload with HMAC-SHA256 using the registration's secret.
 pub fn sign_payload(secret: &str, body: &str) -> String {
     type HmacSha256 = Hmac<Sha256>;
@@ -77,16 +89,16 @@ pub async fn fanout_webhook_deliveries(
     .await?;
 
     for reg in registrations {
-        sqlx::query!(
+        sqlx::query(
             r#"
             INSERT INTO webhook_deliveries (tenant_id, registration_id, event_type, payload, status, created_at)
             VALUES ($1, $2, $3, $4, 'pending', NOW())
             "#,
-            tenant_id,
-            reg.id,
-            event_type,
-            payload,
         )
+        .bind(tenant_id)
+        .bind(reg.id)
+        .bind(event_type)
+        .bind(payload)
         .execute(pool)
         .await
         .ok();
@@ -112,7 +124,7 @@ pub async fn start_webhook_worker(pool: PgPool) {
 }
 
 async fn deliver_pending(pool: &PgPool, client: &Client) -> Result<(), sqlx::Error> {
-    let rows = sqlx::query!(
+    let rows = sqlx::query_as::<_, DeliveryRow>(
         r#"
         SELECT
             wd.id AS delivery_id,
@@ -150,32 +162,35 @@ async fn deliver_pending(pool: &PgPool, client: &Client) -> Result<(), sqlx::Err
 
         match result {
             Ok(resp) if resp.status().is_success() => {
-                sqlx::query!(
+                sqlx::query(
                     "UPDATE webhook_deliveries SET status='delivered', delivered_at=NOW(), attempts=attempts+1, last_http_status=$2 WHERE id=$1",
-                    row.delivery_id,
-                    resp.status().as_u16() as i32,
                 )
+                .bind(row.delivery_id)
+                .bind(resp.status().as_u16() as i32)
                 .execute(pool).await.ok();
                 info!(delivery_id = %row.delivery_id, url = %row.endpoint_url, "Webhook delivered");
             }
             Ok(resp) => {
                 let status = resp.status().as_u16() as i32;
                 let next_retry = next_retry_at(row.attempts);
-                sqlx::query!(
+                sqlx::query(
                     "UPDATE webhook_deliveries SET attempts=attempts+1, last_http_status=$2, last_error=$3, next_retry_at=$4 WHERE id=$1",
-                    row.delivery_id, status,
-                    format!("HTTP {}", status),
-                    next_retry,
                 )
+                .bind(row.delivery_id)
+                .bind(status)
+                .bind(format!("HTTP {}", status))
+                .bind(next_retry)
                 .execute(pool).await.ok();
                 warn!(delivery_id = %row.delivery_id, http_status = status, "Webhook delivery failed");
             }
             Err(e) => {
                 let next_retry = next_retry_at(row.attempts);
-                sqlx::query!(
+                sqlx::query(
                     "UPDATE webhook_deliveries SET attempts=attempts+1, last_error=$2, next_retry_at=$3 WHERE id=$1",
-                    row.delivery_id, e.to_string(), next_retry,
                 )
+                .bind(row.delivery_id)
+                .bind(e.to_string())
+                .bind(next_retry)
                 .execute(pool).await.ok();
                 error!(delivery_id = %row.delivery_id, error = %e, "Webhook HTTP request failed");
             }
@@ -200,7 +215,7 @@ fn next_retry_at(attempts: i32) -> DateTime<Utc> {
 
 pub async fn register_webhook(
     pool: web::Data<PgPool>,
-    tenant: actix_web::web::ReqData<platform::middleware::tenant_middleware::TenantContext>,
+    tenant: actix_web::web::ReqData<platform::tenant::TenantContext>,
     req: web::Json<RegisterWebhookRequest>,
 ) -> actix_web::HttpResponse {
     let result = sqlx::query_as::<_, WebhookRegistration>(
@@ -225,7 +240,7 @@ pub async fn register_webhook(
 
 pub async fn list_webhooks(
     pool: web::Data<PgPool>,
-    tenant: actix_web::web::ReqData<platform::middleware::tenant_middleware::TenantContext>,
+    tenant: actix_web::web::ReqData<platform::tenant::TenantContext>,
 ) -> actix_web::HttpResponse {
     let result = sqlx::query_as::<_, WebhookRegistration>(
         "SELECT id, tenant_id, endpoint_url, secret, events, enabled, created_at, updated_at FROM webhook_registrations WHERE tenant_id = $1 ORDER BY created_at DESC",
@@ -242,15 +257,15 @@ pub async fn list_webhooks(
 
 pub async fn delete_webhook(
     pool: web::Data<PgPool>,
-    tenant: actix_web::web::ReqData<platform::middleware::tenant_middleware::TenantContext>,
+    tenant: actix_web::web::ReqData<platform::tenant::TenantContext>,
     path: web::Path<Uuid>,
 ) -> actix_web::HttpResponse {
     let id = path.into_inner();
-    let result = sqlx::query!(
+    let result = sqlx::query(
         "UPDATE webhook_registrations SET enabled = false, updated_at = NOW() WHERE id = $1 AND tenant_id = $2",
-        id,
-        tenant.tenant_id,
     )
+    .bind(id)
+    .bind(tenant.tenant_id)
     .execute(pool.get_ref())
     .await;
 

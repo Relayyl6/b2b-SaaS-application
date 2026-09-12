@@ -393,14 +393,13 @@ pub async fn resolve_user_email<'a, E>(
 where
     E: sqlx::PgExecutor<'a>,
 {
-    let row = sqlx::query!(
-        "SELECT email FROM users WHERE id = $1 AND tenant_id = $2 LIMIT 1",
-        user_id,
-        tenant_id,
+    sqlx::query_scalar(
+        "SELECT email FROM users WHERE id = $1 AND tenant_id = $2 LIMIT 1"
     )
+    .bind(user_id)
+    .bind(tenant_id)
     .fetch_optional(executor)
-    .await?;
-    Ok(row.map(|r| r.email))
+    .await
 }
 
 pub async fn resolve_user_phone<'a, E>(
@@ -411,12 +410,11 @@ pub async fn resolve_user_phone<'a, E>(
 where
     E: sqlx::PgExecutor<'a>,
 {
-    let row = sqlx::query!(
-        "SELECT phone FROM users WHERE id = $1 AND tenant_id = $2 LIMIT 1",
-        user_id,
-        tenant_id,
+    sqlx::query_scalar(
+        "SELECT phone FROM users WHERE id = $1 AND tenant_id = $2 LIMIT 1"
     )
+    .bind(user_id)
+    .bind(tenant_id)
     .fetch_optional(executor)
-    .await?;
-    Ok(row.and_then(|r| r.phone))
+    .await
 }

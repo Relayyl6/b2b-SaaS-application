@@ -12,20 +12,6 @@ pub async fn start_webhook_processor(pool: PgPool) {
         loop {
             interval.tick().await;
             if let Err(e) = process_pending_webhooks(&pool).await {
-// Webhook background processor
-
-use sqlx::PgPool;
-use std::time::Duration;
-use tracing::{error, info};
-use uuid::Uuid;
-use serde_json::Value;
-
-pub async fn start_webhook_processor(pool: PgPool) {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(30));
-        loop {
-            interval.tick().await;
-            if let Err(e) = process_pending_webhooks(&pool).await {
                 error!(error = %e, "Webhook processor tick failed");
             }
         }

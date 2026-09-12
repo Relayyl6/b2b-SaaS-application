@@ -936,12 +936,12 @@ impl SupportTriageService {
         let mut tx = self.pool.begin().await.map_err(AppError::Database)?;
         
         platform::streams::insert_outbox_event(
-            &mut *tx,
+            &mut tx,
             "support.ticket_triaged",
             payload,
         )
         .await
-        .map_err(|e| AppError::Internal)?;
+        .map_err(|_| AppError::Internal)?;
         
         tx.commit().await.map_err(AppError::Database)?;
 

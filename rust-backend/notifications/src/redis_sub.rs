@@ -66,13 +66,6 @@ pub async fn listen_to_redis_events(
                     return Ok(());
                 };
                 
-                let recipient = event
-                    .recipient
-                    .clone()
-                    .or_else(|| event.user_id.map(|id| format!("user:{id}")))
-                    .or_else(|| event.supplier_id.map(|id| format!("supplier:{id}")))
-                    .unwrap_or_else(|| "system".to_string());
-
                 let mut tx = match pool.begin().await {
                     Ok(tx) => tx,
                     Err(e) => {
@@ -111,6 +104,7 @@ pub async fn listen_to_redis_events(
                         updated_at: chrono::Utc::now(),
                     }
                 };
+
 
                 // Fan out to all actively enabled channels!
                 let mut active_channels = Vec::new();
