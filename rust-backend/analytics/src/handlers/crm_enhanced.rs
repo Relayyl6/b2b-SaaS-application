@@ -1243,32 +1243,19 @@ pub async fn crm_issue_wallet_credit(
     .map_err(AppError::Database)?;
 
     // Commit Transaction atomically before dispatching asynchronous tasks
+    let payload = serde_json::json!({
+        "tenant_id": tenant_id,
+        "customer_id": customer_id,
+        "user_id": customer_id,
+        "amount": req.amount,
+        "currency": currency,
+        "reason": req.reason,
+        "timestamp": now,
+    });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "notification.wallet_credited", payload).await;
+    
     tx.commit().await
         .map_err(AppError::Database)?;
-
-    // 6. Dispatch Notification Safely AFTER Transaction Commit
-    let db_clone = db.get_ref().clone();
-    let customer_id_clone = customer_id;
-    let amount_clone = req.amount;
-    let currency_clone = currency.clone();
-    let reason_clone = req.reason.clone();
-
-    tokio::spawn(async move {
-        if let Err(e) = send_wallet_credit_notification(
-            db_clone,
-            tenant_id,
-            customer_id,
-            amount_clone,
-            &currency_clone,
-            &reason_clone).await
-        {
-            error!(
-                customer_id = %customer_id_clone,
-                error = %e,
-                "Failed to dispatch background wallet credit notification"
-            );
-        }
-    });
 
     let response = CrmIssueWalletCreditResponse {
         id: transaction_id.to_string(),

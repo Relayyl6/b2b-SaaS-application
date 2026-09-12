@@ -1,3 +1,4 @@
+use sqlx::{Transaction, Postgres};
 use actix_web::{web, HttpResponse, Responder};
 use chrono::Utc;
 use platform::{streams::StreamPublisher, tenant::TenantContext, db_router::DynamicPoolRouter};
@@ -55,8 +56,8 @@ let pool = db_router.get_pool(&tenant).await.unwrap();
 
     match PaymentRepo::update_provider_reference(&mut *tx, intent.id, &stripe_res.id, &meta).await {
         Ok(updated_intent) => {
-            tx.commit().await.unwrap();
-            publish_payment_event(&publisher, tenant.tenant_id, "payment.initiated", &updated_intent);
+            insert_payment_event(&mut tx, tenant.tenant_id, "payment.initiated", &updated_intent).await;
+            let _ = tx.commit().await;
             HttpResponse::Created().json(updated_intent)
         }
         Err(e) => HttpResponse::InternalServerError().body(format!("db error: {e}")),
@@ -168,10 +169,12 @@ pub async fn payment_webhook(
 
     let pool = db_router.shared_pool();
 
-    match PaymentRepo::apply_webhook(pool, &webhook).await {
+    let mut tx = pool.begin().await.unwrap();
+    match PaymentRepo::apply_webhook(&mut *tx, &webhook).await {
         Ok(intent) => {
             let event_type = event_type_for_status(&intent.status);
-            publish_payment_event(&publisher, intent.tenant_id, event_type, &intent);
+            insert_payment_event(&mut tx, intent.tenant_id, event_type, &intent).await;
+            let _ = tx.commit().await;
             HttpResponse::Ok().json(intent)
         }
         Err(sqlx::Error::RowNotFound) => HttpResponse::NotFound().body("payment intent not found"),
@@ -192,9 +195,9 @@ async fn update_status(
 
     match PaymentRepo::update_status(&mut *tx, id, status).await {
         Ok(intent) => {
-            tx.commit().await.unwrap();
             let event_type = event_type_for_status(&intent.status);
-            publish_payment_event(&publisher, tenant.tenant_id, event_type, &intent);
+            insert_payment_event(&mut tx, tenant.tenant_id, event_type, &intent).await;
+            tx.commit().await.unwrap();
             HttpResponse::Ok().json(intent)
         }
         Err(sqlx::Error::RowNotFound) => HttpResponse::NotFound().body("payment intent not found"),
@@ -213,10 +216,8 @@ fn event_type_for_status(status: &PaymentStatus) -> &'static str {
     }
 }
 
-fn publish_payment_event(publisher: &StreamPublisher, tenant_id: Uuid, event_type: &str, intent: &PaymentIntent) {
-    publisher.publish_async(
-        event_type,
-        PaymentEvent {
+async fn insert_payment_event(tx: &mut Transaction<'_, Postgres>, tenant_id: Uuid, event_type: &str, intent: &PaymentIntent) {
+    let outbox_val = serde_json::to_value(&PaymentEvent {
             tenant_id,
             event_type: event_type.to_string(),
             payment_id: intent.id,
@@ -230,8 +231,8 @@ fn publish_payment_event(publisher: &StreamPublisher, tenant_id: Uuid, event_typ
             provider: intent.provider.clone(),
             provider_reference: intent.provider_reference.clone(),
             timestamp: Utc::now(),
-        },
-    );
+        }).unwrap();
+    let _ = platform::streams::insert_outbox_event(&mut *tx, event_type, outbox_val).await;
 }
 
 #[utoipa::path(

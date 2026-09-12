@@ -249,18 +249,16 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
         }
     };
 
-    commit_transaction(tx).await?;
-
     record_success("create_supplier");
 
     // Publish domain event
-    let _ = event_publisher.publish(
-        "supplier.created",
-        json!({ "tenant_id": tenant_id, "supplier_id": supplier.id,
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier.id,
             "name": name,
             "email": email,
-        }),
-    ).await;
+        });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.created", outbox_val).await;
+
+    commit_transaction(tx).await?;
 
     Ok(HttpResponse::Created().json(supplier))
 }
@@ -361,14 +359,12 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
             return Err(internal_error("update_supplier", "Failed to update supplier"));
         }
     }
-
-    commit_transaction(tx).await?;
     record_success("update_supplier");
 
-    let _ = event_publisher.publish(
-        "supplier.updated",
-        json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "updated_fields": update_data }),
-    ).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "updated_fields": update_data });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.updated", outbox_val).await;
+
+    commit_transaction(tx).await?;
 
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "message": "Supplier updated successfully" })))
 }
@@ -398,11 +394,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
         Ok(_) => {}
         Err(e) => return Err(internal_error("delete_supplier", &e.to_string())),
     }
-
-    commit_transaction(tx).await?;
     record_success("delete_supplier");
 
-    let _ = event_publisher.publish("supplier.deleted", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "deleted_at": Utc::now() })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "deleted_at": Utc::now() });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.deleted", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "message": "Supplier deleted successfully" })))
 }
 
@@ -430,11 +426,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
         Ok(_) => {}
         Err(e) => return Err(internal_error("initiate_kyc", &e.to_string())),
     }
-
-    commit_transaction(tx).await?;
     record_success("initiate_kyc");
 
-    let _ = event_publisher.publish("supplier.kyc.initiated", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "initiated_at": Utc::now() })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "initiated_at": Utc::now() });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.kyc.initiated", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Accepted().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "status": "initiated", "message": "KYC process initiated" })))
 }
 
@@ -453,11 +449,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     match repo.get(&mut tx, supplier_id).await { Ok(_) => {}, Err(_) => return Err(ErrorNotFound(json!({ "error": "not_found" }))) }
     match repo.upload_kyc_documents(&mut tx, supplier_id, &url, "unknown").await { Ok(_) => {}, Err(e) => return Err(internal_error("upload_kyc_documents", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("upload_kyc_documents");
 
-    let _ = event_publisher.publish("supplier.kyc.document_uploaded", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "document_type": payload.document_type })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "document_type": payload.document_type });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.kyc.document_uploaded", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Created().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "document_type": payload.document_type, "message": "KYC document uploaded successfully" })))
 }
 
@@ -525,11 +521,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
         Ok(status) => status,
         Err(e) => return Err(ErrorConflict(json!({ "error": "kyc_webhook_processing_failed", "message": e.to_string() })))
     };
-
-    commit_transaction(tx).await?;
     record_success("kyc_webhooks");
 
-    let _ = event_publisher.publish("supplier.kyc.resolved", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "status": resolved_status })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "status": resolved_status });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.kyc.resolved", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "status": resolved_status, "processed": true })))
 }
 
@@ -554,11 +550,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     match repo.get(&mut tx, supplier_id).await { Ok(_) => {}, Err(_) => return Err(ErrorNotFound(json!({ "error": "not_found" }))) }
     match repo.link_finance(&mut tx, supplier_id, &stripe_id).await { Ok(_) => {}, Err(e) => return Err(internal_error("link_finance", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("link_financial_account");
 
-    let _ = event_publisher.publish("supplier.finance.linked", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "account_type": payload.account_type })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "account_type": payload.account_type });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.finance.linked", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "provider": "stripe", "linked": true })))
 }
 
@@ -579,11 +575,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     let rules_data = json!({ "schedule": payload.schedule, "minimum_threshold": payload.minimum_threshold, "currency": payload.currency, "method": payload.method });
     match repo.define_payout_rules(&mut tx, supplier_id, &rules_data).await { Ok(_) => {}, Err(e) => return Err(internal_error("define_rules", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("define_payout_rules");
 
-    let _ = event_publisher.publish("supplier.payout_rules.updated", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.payout_rules.updated", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "message": "Payout rules updated successfully" })))
 }
 
@@ -642,11 +638,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     let sync_data = json!({ "items": payload.items, "sync_type": payload.sync_type });
     match repo.sync_inventory(&mut tx, supplier_id, &sync_data).await { Ok(_) => {}, Err(e) => return Err(internal_error("sync", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("sync_inventory");
 
-    let _ = event_publisher.publish("supplier.inventory.synced", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.inventory.synced", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "synchronized": true })))
 }
 
@@ -668,12 +664,12 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     let secret = payload.secret.clone().unwrap_or_else(|| Uuid::new_v4().to_string());
     match repo.register_webhook(&mut tx, supplier_id, &url, payload.events.iter().map(|e| format!("{:?}", e)).collect(), Some(&secret)).await { Ok(_) => {}, Err(e) => return Err(internal_error("register", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("register_inventory_webhooks");
 
     let webhook_id = Uuid::new_v4();
-    let _ = event_publisher.publish("supplier.inventory.webhook_registered", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.inventory.webhook_registered", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Created().json(InventoryWebhookResponse { supplier_id, webhook_id, url, events: payload.events.clone(), secret }))
 }
 
@@ -745,11 +741,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     let region_data = json!({ "region_code": region_code, "currency": currency, "enabled": payload.enabled });
     match repo.enable_region(&mut tx, supplier_id, &region_data).await { Ok(_) => {}, Err(e) => return Err(internal_error("enable", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("enable_region");
 
-    let _ = event_publisher.publish("supplier.region.enabled", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.region.enabled", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "region_code": region_code, "enabled": payload.enabled })))
 }
 
@@ -774,11 +770,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     let policies_data = json!({ "cancellation": payload.cancellation_policy });
     match repo.configure_rental_policies(&mut tx, supplier_id, &policies_data).await { Ok(_) => {}, Err(e) => return Err(internal_error("config", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("configure_rental_policies");
 
-    let _ = event_publisher.publish("supplier.rental_policies.updated", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.rental_policies.updated", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "message": "Rental policies updated successfully" })))
 }
 
@@ -803,11 +799,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
 
     let dispute_data = json!({ "reason": payload.reason, "amount": payload.amount });
     let dispute_id = match repo.open_dispute(&mut tx, supplier_id, &dispute_data).await { Ok(id) => id, Err(e) => return Err(internal_error("open", &e.to_string())) };
-
-    commit_transaction(tx).await?;
     record_success("open_dispute");
 
-    let _ = event_publisher.publish("supplier.dispute.opened", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.dispute.opened", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Created().json(DisputeResponse { dispute_id, supplier_id, status: DisputeStatus::Open, created_at: Utc::now() }))
 }
 
@@ -823,11 +819,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let repo = SupplierRepo::new(pool.get_ref().clone());
 
     match repo.resolve_dispute(&mut tx, supplier_id, dispute_id, None).await { Ok(_) => {}, Err(e) => return Err(internal_error("resolve", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("resolve_dispute");
 
-    let _ = event_publisher.publish("supplier.dispute.resolved", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.dispute.resolved", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Ok().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "dispute_id": dispute_id, "status": "resolved" })))
 }
 
@@ -852,11 +848,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     match repo.get(&mut tx, supplier_id).await { Ok(_) => {}, Err(_) => return Err(ErrorNotFound(json!({ "error": "not_found" }))) }
 
     match repo.register_webhook(&mut tx, supplier_id, &url, payload.events.iter().map(|e| format!("{:?}", e)).collect(), Some(&secret)).await { Ok(_) => {}, Err(e) => return Err(internal_error("register", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("register_webhook_endpoint");
 
-    let _ = event_publisher.publish("supplier.webhook.registered", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.webhook.registered", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Created().json(WebhookRegistrationResponse { supplier_id, url, secret, events: payload.events.clone() }))
 }
 
@@ -890,11 +886,11 @@ req: actix_web::HttpRequest)  -> Result<impl Responder, actix_web::Error> {
     let repo = SupplierRepo::new(pool.get_ref().clone());
 
     match repo.retry_webhook(&mut tx, supplier_id, log_id).await { Ok(_) => {}, Err(e) => return Err(internal_error("retry", &e.to_string())) }
-
-    commit_transaction(tx).await?;
     record_success("retry_webhook");
 
-    let _ = event_publisher.publish("supplier.webhook.retried", json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "log_id": log_id })).await;
+    let outbox_val = json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "log_id": log_id });
+    let _ = platform::streams::insert_outbox_event(&mut tx, "supplier.webhook.retried", outbox_val).await;
+    commit_transaction(tx).await?;
     Ok(HttpResponse::Accepted().json(json!({ "tenant_id": tenant_id, "supplier_id": supplier_id, "log_id": log_id })))
 }
 

@@ -51,9 +51,6 @@ pub async fn create_shipment(
 
     match repo.create_shipment(&mut *tx, tenant.tenant_id, &final_req).await {
         Ok(shipment) => {
-            if let Err(e) = tx.commit().await {
-                return HttpResponse::InternalServerError().body(format!("tx commit error: {e}"));
-            }
             let event = LogisticsEvent {
                 tenant_id: tenant.tenant_id,
                 event_type: "logistics.shipment_created".into(),
@@ -66,13 +63,15 @@ pub async fn create_shipment(
                 tracking_number: shipment.tracking_number.clone(),
                 timestamp: Utc::now(),
             };
+            let outbox_val = serde_json::to_value(&event.clone()).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "logistics.shipment_created", outbox_val).await;
 
-            redis_pub.publish_async("logistics.shipment_created", event.clone());
-            rabbit_pub.publish_async(event.clone());
+            let _ = tx.commit().await;
 
             HttpResponse::Created().json(shipment)
         }
         Err(e) => {
+            let _ = tx.commit().await;
             HttpResponse::InternalServerError().body(format!("failed to create shipment: {e}"))
         }
     }
@@ -107,7 +106,6 @@ pub async fn get_shipment(
 
     match repo.get_shipment(&mut *tx, tenant.tenant_id, path.into_inner()).await {
         Ok(shipment) => {
-            let _ = tx.commit().await;
 
             // Advanced Business Logic: Track analytics and audit log
             let event = LogisticsEvent {
@@ -122,9 +120,10 @@ pub async fn get_shipment(
                 tracking_number: shipment.tracking_number.clone(),
                 timestamp: Utc::now(),
             };
+            let outbox_val = serde_json::to_value(&event.clone()).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "logistics.shipment_viewed", outbox_val).await;
 
-            redis_pub.publish_async("logistics.shipment_viewed", event.clone());
-            rabbit_pub.publish_async(event);
+            let _ = tx.commit().await;
 
             HttpResponse::Ok().json(shipment)
         }
@@ -166,7 +165,6 @@ pub async fn list_supplier_shipments(
         .await
     {
         Ok(shipments) => {
-            let _ = tx.commit().await;
             
             // Advanced Business Logic: Track analytics and audit log for lists
             for shipment in &shipments {
@@ -182,10 +180,11 @@ pub async fn list_supplier_shipments(
                     tracking_number: shipment.tracking_number.clone(),
                     timestamp: Utc::now(),
                 };
-
-                redis_pub.publish_async("logistics.shipment_viewed", event.clone());
-                rabbit_pub.publish_async(event);
+            let outbox_val = serde_json::to_value(&event.clone()).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "logistics.shipment_viewed", outbox_val).await;
             }
+
+            let _ = tx.commit().await;
 
             HttpResponse::Ok().json(shipments)
         }
@@ -224,9 +223,6 @@ pub async fn update_status(
 
     match repo.update_status(&mut *tx, tenant.tenant_id, path.into_inner(), &req).await {
         Ok(shipment) => {
-            if let Err(e) = tx.commit().await {
-                return HttpResponse::InternalServerError().body(format!("tx commit error: {e}"));
-            }
             let event = LogisticsEvent {
                 tenant_id: tenant.tenant_id,
                 event_type: "logistics.shipment_updated".into(),
@@ -239,19 +235,22 @@ pub async fn update_status(
                 tracking_number: shipment.tracking_number.clone(),
                 timestamp: Utc::now(),
             };
+            let outbox_val = serde_json::to_value(&event.clone()).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "logistics.shipment_updated", outbox_val).await;
 
-            redis_pub.publish_async("logistics.shipment_updated", event.clone());
-            rabbit_pub.publish_async(event.clone());
+            let _ = tx.commit().await;
 
             HttpResponse::Ok().json(shipment)
         }
         Err(sqlx::Error::Protocol(message))
             if message.to_string().contains("invalid status transition") =>
         {
+            let _ = tx.commit().await;
             HttpResponse::BadRequest().body(message.to_string())
         }
         Err(sqlx::Error::RowNotFound) => HttpResponse::NotFound().body("shipment not found"),
         Err(e) => {
+            let _ = tx.commit().await;
             HttpResponse::InternalServerError().body(format!("failed to update shipment: {e}"))
         }
     }
@@ -286,9 +285,6 @@ pub async fn cancel_shipment_by_order(
 
     match repo.cancel_by_order_id(&mut *tx, tenant.tenant_id, path.into_inner()).await {
         Ok(shipment) => {
-            if let Err(e) = tx.commit().await {
-                return HttpResponse::InternalServerError().body(format!("tx commit error: {e}"));
-            }
             let event = LogisticsEvent {
                 tenant_id: tenant.tenant_id,
                 event_type: "logistics.shipment_cancelled".into(),
@@ -301,16 +297,19 @@ pub async fn cancel_shipment_by_order(
                 tracking_number: shipment.tracking_number.clone(),
                 timestamp: Utc::now(),
             };
+            let outbox_val = serde_json::to_value(&event.clone()).unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "logistics.shipment_cancelled", outbox_val).await;
 
-            redis_pub.publish_async("logistics.shipment_cancelled", event.clone());
-            rabbit_pub.publish_async(event.clone());
+            let _ = tx.commit().await;
 
             HttpResponse::Ok().json(shipment)
         }
         Err(sqlx::Error::RowNotFound) => {
+            let _ = tx.commit().await;
             HttpResponse::NotFound().body("active shipment for order not found")
         }
         Err(e) => {
+            let _ = tx.commit().await;
             HttpResponse::InternalServerError().body(format!("failed to cancel shipment: {e}"))
         }
     }
