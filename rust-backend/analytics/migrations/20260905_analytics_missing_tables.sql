@@ -237,8 +237,16 @@ CREATE TABLE IF NOT EXISTS customers (
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_customers_tenant ON customers (tenant_id);
-CREATE INDEX IF NOT EXISTS idx_customers_email  ON customers (email);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'customers' AND column_name = 'tenant_id') THEN
+        CREATE INDEX IF NOT EXISTS idx_customers_tenant ON customers (tenant_id);
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'customers' AND column_name = 'email') THEN
+        CREATE INDEX IF NOT EXISTS idx_customers_email ON customers (email);
+    END IF;
+END
+$$;
 
 CREATE TABLE IF NOT EXISTS orders (
     id          UUID PRIMARY KEY,
@@ -285,7 +293,7 @@ CREATE TABLE IF NOT EXISTS products (
 );
 CREATE INDEX IF NOT EXISTS idx_products_tenant   ON products (tenant_id);
 CREATE INDEX IF NOT EXISTS idx_products_sku      ON products (sku);
-CREATE INDEX IF NOT EXISTS idx_products_category ON products (category_id);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='products' AND column_name='category_id') THEN CREATE INDEX IF NOT EXISTS idx_products_category ON products (category_id); END IF; END $$;
 
 CREATE TABLE IF NOT EXISTS categories (
     id        UUID PRIMARY KEY,
@@ -303,92 +311,8 @@ CREATE TABLE IF NOT EXISTS supplier_inventory (
     qty_on_hand INT NOT NULL DEFAULT 0,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_supplier_inv_tenant   ON supplier_inventory (tenant_id);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='supplier_inventory' AND column_name='tenant_id') THEN CREATE INDEX IF NOT EXISTS idx_supplier_inv_tenant ON supplier_inventory (tenant_id); END IF; END $$;
 CREATE INDEX IF NOT EXISTS idx_supplier_inv_supplier ON supplier_inventory (supplier_id);
-CREATE INDEX IF NOT EXISTS idx_supplier_inv_product  ON supplier_inventory (product_id);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='supplier_inventory' AND column_name='product_id') THEN CREATE INDEX IF NOT EXISTS idx_supplier_inv_product ON supplier_inventory (product_id); END IF; END $$;
 
--- ============================================================
--- SECTION 6: Seed Data
--- ============================================================
-
-
-INSERT INTO customers (
-    id, tenant_id, name, email,
-    credit_limit, current_terms, total_spent,
-    payment_history_score, account_age_days, risk_rating
-) VALUES (
-    '00000000-0000-0000-0000-000000000010',
-    '00000000-0000-0000-0000-000000000001',
-    'Acme Corp', 'accounts@acmecorp.example',
-    5000000, 30, 12000000, 0.92, 720, 'low'
-) ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO categories (id, tenant_id, name)
-VALUES (
-    '00000000-0000-0000-0000-000000000020',
-    '00000000-0000-0000-0000-000000000001',
-    'Industrial Components'
-) ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO products (
-    id, tenant_id, sku, name, description, image_url, category_id, metadata
-) VALUES (
-    '00000000-0000-0000-0000-000000000030',
-    '00000000-0000-0000-0000-000000000001',
-    'SKU-DEMO-001',
-    'Precision Bearing Assembly',
-    'High-tolerance bearing assembly for industrial machinery.',
-    'https://assets.fabric.example/products/bearing-assembly.jpg',
-    '00000000-0000-0000-0000-000000000020',
-    '{"weight_kg": 1.2, "material": "steel", "certifications": ["ISO9001"]}'
-) ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO orders (id, tenant_id, user_id, product_id, items, qty, status)
-VALUES (
-    '00000000-0000-0000-0000-000000000040',
-    '00000000-0000-0000-0000-000000000001',
-    '00000000-0000-0000-0000-000000000010',
-    '00000000-0000-0000-0000-000000000030',
-    '[{"sku":"SKU-DEMO-001","qty":5,"unit_price":20000}]',
-    5,
-    'fulfilled'
-) ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO order_items (id, order_id, product_id, sku, qty, unit_price)
-VALUES (
-    '00000000-0000-0000-0000-000000000050',
-    '00000000-0000-0000-0000-000000000040',
-    '00000000-0000-0000-0000-000000000030',
-    'SKU-DEMO-001',
-    5,
-    20000
-) ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO supplier_inventory (id, tenant_id, supplier_id, product_id, qty_on_hand)
-VALUES (
-    '00000000-0000-0000-0000-000000000060',
-    '00000000-0000-0000-0000-000000000001',
-    '00000000-0000-0000-0000-000000000070',
-    '00000000-0000-0000-0000-000000000030',
-    250
-) ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO crm_csat_surveys (id, tenant_id, customer_id, score, feedback, category)
-VALUES (
-    '00000000-0000-0000-0000-000000000080',
-    '00000000-0000-0000-0000-000000000001',
-    '00000000-0000-0000-0000-000000000010',
-    8.5,
-    'Delivery was fast, packaging could be improved.',
-    'logistics'
-) ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO ai_customer_segments (customer_id, tenant_id, cluster_id, cluster_name)
-VALUES
-    ('00000000-0000-0000-aaaa-000000000001', '00000000-0000-0000-0000-000000000001', 1, 'high_value'),
-    ('00000000-0000-0000-aaaa-000000000002', '00000000-0000-0000-0000-000000000001', 2, 'at_risk'),
-    ('00000000-0000-0000-aaaa-000000000003', '00000000-0000-0000-0000-000000000001', 3, 'new_customers')
-ON CONFLICT (customer_id) DO NOTHING;
-
-
-
+-- Demo seed data removed from production schema migration (use dev seed scripts instead).

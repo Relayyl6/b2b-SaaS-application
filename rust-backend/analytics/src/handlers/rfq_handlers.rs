@@ -1,3 +1,4 @@
+#![allow(unused)]
 // ============================================================================
 // handlers/rfq_handlers.rs
 //
@@ -170,6 +171,7 @@ impl RfqService {
     async fn write_audit_log(
         &self,
         tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
         rfq_id: Uuid,
         user_id: Option<Uuid>,
         action: &str,
@@ -179,11 +181,12 @@ impl RfqService {
     ) -> Result<(), AppError> {
         sqlx::query(
             r#"
-            INSERT INTO rfq_audit_logs (id, rfq_id, action, from_status, to_status, user_id, reason, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+            INSERT INTO rfq_audit_logs (id, tenant_id, rfq_id, action, from_status, to_status, user_id, reason, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
             "#,
         )
         .bind(Uuid::new_v4())
+        .bind(tenant_id)
         .bind(rfq_id)
         .bind(action)
         .bind(from_status)
@@ -205,17 +208,20 @@ impl RfqService {
         rfq_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<RfqRequest, AppError> {
-        sqlx::query_as::<_, RfqRequest>(
+        let mut tx = crate::db::begin_rls_tx(pool, tenant_id).await?;
+        let res = sqlx::query_as::<_, RfqRequest>(
             "SELECT * FROM rfq_requests WHERE id = $1 AND tenant_id = $2",
         )
         .bind(rfq_id)
         .bind(tenant_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| match e {
             sqlx::Error::RowNotFound => AppError::NotFound("RFQ not found".to_string()),
             other => AppError::Database(other),
-        })
+        })?;
+        let _ = tx.commit().await;
+        Ok(res)
     }
 
     // Bug 11 fix: tenant scope enforced via JOIN so cross-tenant IDs are blocked
@@ -225,7 +231,8 @@ impl RfqService {
         quote_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<RfqQuote, AppError> {
-        sqlx::query_as::<_, RfqQuote>(
+        let mut tx = crate::db::begin_rls_tx(pool, tenant_id).await?;
+        let res = sqlx::query_as::<_, RfqQuote>(
             r#"
             SELECT q.*
             FROM rfq_quotes q
@@ -236,14 +243,16 @@ impl RfqService {
         )
         .bind(quote_id)
         .bind(tenant_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| match e {
             sqlx::Error::RowNotFound => {
                 AppError::NotFound("Quote not found or access denied".to_string())
             }
             other => AppError::Database(other),
-        })
+        })?;
+        let _ = tx.commit().await;
+        Ok(res)
     }
 
     // ============================================================================
@@ -262,23 +271,37 @@ impl RfqService {
                 "At least one line item is required".to_string(),
             ));
         }
-        if req.currency.len() != 3 {
+        let currency = req.currency.as_deref().unwrap_or("USD");
+        if currency.len() != 3 {
             return Err(AppError::BadRequest(
                 "currency must be a 3-letter ISO code".to_string(),
             ));
         }
         for item in &req.line_items {
-            if item.name.trim().is_empty() {
+            let resolved_name = item
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    let d = item.description.trim();
+                    (!d.is_empty()).then_some(d)
+                });
+            if resolved_name.is_none() {
                 return Err(AppError::BadRequest(
-                    "Line item name cannot be empty".to_string(),
+                    "Line item name or description cannot be empty".to_string(),
                 ));
             }
-            if item.quantity <= 0 {
+            if !item.quantity.is_finite()
+                || item.quantity <= 0.0
+                || item.quantity.fract() != 0.0
+                || item.quantity > i32::MAX as f64
+            {
                 return Err(AppError::BadRequest(
-                    "Line item quantity must be positive".to_string(),
+                    "Line item quantity must be a positive integer".to_string(),
                 ));
             }
-            if item.unit_price_cents < 0 {
+            if item.unit_price_cents.unwrap_or(0) < 0 {
                 return Err(AppError::BadRequest(
                     "unit_price_cents cannot be negative".to_string(),
                 ));
@@ -300,11 +323,7 @@ impl RfqService {
             }
         }
 
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::Database(e))?;
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
 
         // Bug 8 fix: sequence-based, collision-free RFQ number
         let rfq_number = Self::next_rfq_number(&mut tx, tenant_id).await?;
@@ -329,7 +348,7 @@ impl RfqService {
         .bind(req.account_id)
         .bind(user_id)
         .bind(&rfq_number)
-        .bind(&req.currency)
+        .bind(currency)
         .bind(req.target_date)
         .bind(req.required_delivery_date)
         .bind(&req.shipping_address)
@@ -345,9 +364,16 @@ impl RfqService {
         // Insert line items with Bug 10 fix: .round() not `as i64`
         let mut total_value: i64 = 0;
         for item in &req.line_items {
+            let qty_i32 = item.quantity.round() as i32;
+            let item_name = item
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| item.description.trim());
             let tax_rate = item.tax_rate.unwrap_or(0.0);
             let discount_pct = item.discount_percentage.unwrap_or(0.0);
-            let subtotal = item.unit_price_cents * item.quantity as i64;
+            let subtotal = item.unit_price_cents.unwrap_or(0) * qty_i32 as i64;
             let tax_cents = (subtotal as f64 * tax_rate / 100.0).round() as i64;
             let discount_cents = (subtotal as f64 * discount_pct / 100.0).round() as i64;
             let line_total = (subtotal + tax_cents - discount_cents).max(0);
@@ -373,9 +399,9 @@ impl RfqService {
             .bind(tenant_id)
             .bind(item.product_id)
             .bind(&item.sku)
-            .bind(&item.name)
+            .bind(item_name)
             .bind(&item.description)
-            .bind(item.quantity)
+            .bind(qty_i32)
             .bind(item.unit_price_cents)
             .bind(tax_rate)
             .bind(tax_cents)
@@ -389,14 +415,15 @@ impl RfqService {
         }
 
         // Update total_value on the RFQ row
-        sqlx::query("UPDATE rfq_requests SET total_value = $1 WHERE id = $2")
+        sqlx::query("UPDATE rfq_requests SET total_value = $1 WHERE id = $2 AND tenant_id = $3")
             .bind(total_value)
             .bind(rfq.id)
+            .bind(tenant_id)
             .execute(&mut *tx)
             .await
             .map_err(|e| AppError::Database(e))?;
 
-        self.write_audit_log(&mut tx, rfq.id, Some(user_id), "created", None, Some("draft"), None)
+        self.write_audit_log(&mut tx, tenant_id, rfq.id, Some(user_id), "created", None, Some("draft"), None)
             .await?;
 
         // Bug 1 fix: commit BEFORE any further use of tx
@@ -462,9 +489,11 @@ impl RfqService {
         qb.push(" ORDER BY created_at DESC LIMIT ").push_bind(limit);
         qb.push(" OFFSET ").push_bind(offset);
 
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
+
         let rfqs = qb
             .build_query_as::<RfqRequest>()
-            .fetch_all(&self.pool)
+            .fetch_all(&mut *tx)
             .await
             .map_err(|e| AppError::Database(e))?;
 
@@ -488,9 +517,10 @@ impl RfqService {
 
         let total: i64 = cqb
             .build_query_scalar()
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await
             .map_err(|e| AppError::Database(e))?;
+        let _ = tx.commit().await;
 
         Ok((rfqs, total))
     }
@@ -523,13 +553,16 @@ impl RfqService {
             sep.push("target_date = ").push_bind_unseparated(*target_date);
         }
         if let Some(ref notes) = req.notes {
-            sep.push("notes = ").push_bind_unseparated(notes.clone());
+            let val: String = notes.clone();
+            sep.push("notes = ").push_bind_unseparated(val);
         }
         if let Some(ref payment_terms) = req.payment_terms {
-            sep.push("payment_terms = ").push_bind_unseparated(payment_terms.clone());
+            let val: String = payment_terms.clone();
+            sep.push("payment_terms = ").push_bind_unseparated(val);
         }
         if let Some(ref delivery_terms) = req.delivery_terms {
-            sep.push("delivery_terms = ").push_bind_unseparated(delivery_terms.clone());
+            let val: String = delivery_terms.clone();
+            sep.push("delivery_terms = ").push_bind_unseparated(val);
         }
         if let Some(ref metadata) = req.metadata {
             sep.push("metadata = ").push_bind_unseparated(metadata.clone());
@@ -543,11 +576,13 @@ impl RfqService {
             .push_bind(tenant_id)
             .push(" RETURNING *");
 
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
         let updated = qb
             .build_query_as::<RfqRequest>()
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await
             .map_err(|e| AppError::Database(e))?;
+        tx.commit().await.map_err(AppError::Database)?;
 
         let cache_key = format!("rfq:{}:{}", tenant_id, rfq_id);
         self.cache.invalidate(&cache_key).await;
@@ -568,13 +603,44 @@ impl RfqService {
         to_status: RfqStatus,
         reason: Option<&str>,
     ) -> Result<RfqRequest, AppError> {
-        let rfq = Self::get_rfq_by_id_scoped(&self.pool, rfq_id, tenant_id).await?;
+        // Atomic SELECT ... FOR UPDATE inside RLS-scoped transaction eliminates TOCTOU state races
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
+
+        let rfq = sqlx::query_as::<_, RfqRequest>(
+            "SELECT * FROM rfq_requests WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+        )
+        .bind(rfq_id)
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::Database)?
+        .ok_or_else(|| AppError::NotFound("RFQ not found".to_string()))?;
+
+        // Separation of duties (ABAC): requester cannot self-approve their own RFQ
+        if to_status == RfqStatus::Approved && !user_id.is_nil() {
+            let creator_id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT user_id FROM rfq_audit_logs WHERE rfq_id = $1 AND tenant_id = $2 AND action = 'created' ORDER BY created_at ASC LIMIT 1",
+            )
+            .bind(rfq_id)
+            .bind(tenant_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .ok()
+            .flatten();
+            if creator_id == Some(user_id) {
+                let _ = tx.rollback().await;
+                return Err(AppError::Forbidden(
+                    "RFQ requester cannot self-approve their own request".to_string(),
+                ));
+            }
+        }
 
         let from_status: RfqStatus = rfq.status.parse().map_err(|_| {
             AppError::BadRequest(format!("Invalid current status: {}", rfq.status))
         })?;
 
         if !from_status.can_transition_to(&to_status) {
+            let _ = tx.rollback().await;
             return Err(AppError::BadRequest(format!(
                 "Cannot transition from '{}' to '{}'",
                 from_status.as_str(),
@@ -582,25 +648,20 @@ impl RfqService {
             )));
         }
 
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::Database(e))?;
-
-        // Bug 1 fix: fetch the updated row directly from RETURNING * — no second query after commit
         let updated = sqlx::query_as::<_, RfqRequest>(
-            "UPDATE rfq_requests SET status = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3 RETURNING *",
+            "UPDATE rfq_requests SET status = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3 AND status = $4 RETURNING *",
         )
         .bind(to_status.as_str())
         .bind(rfq_id)
         .bind(tenant_id)
+        .bind(from_status.as_str())
         .fetch_one(&mut *tx)
         .await
-        .map_err(|e| AppError::Database(e))?;
+        .map_err(AppError::Database)?;
 
         self.write_audit_log(
             &mut tx,
+            tenant_id,
             rfq_id,
             Some(user_id),
             &format!("status_changed_to_{}", to_status.as_str()),
@@ -609,6 +670,21 @@ impl RfqService {
             reason,
         )
         .await?;
+
+        // Sync RFQ lifecycle transition to Central Event Store + Outbox -> stream:central_events
+        crate::db::sync_central_event(
+            &mut tx,
+            tenant_id,
+            &format!("rfq.{}", to_status.as_str()),
+            serde_json::json!({
+                "rfq_id": rfq_id,
+                "from_status": from_status.as_str(),
+                "to_status": to_status.as_str(),
+                "actor_user_id": user_id,
+                "reason": reason,
+            }),
+        )
+        .await;
 
         // tx consumed here — `updated` is already captured
         tx.commit()
@@ -684,16 +760,36 @@ impl RfqService {
             ));
         }
 
-        if req.items.is_empty() {
+        if req.line_items.is_empty() {
             return Err(AppError::BadRequest(
                 "At least one quote item is required".to_string(),
             ));
         }
 
-        for item in &req.items {
-            if item.unit_price_cents < 0 {
+        for item in &req.line_items {
+            let resolved_name = item
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| item.description.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+            if resolved_name.is_none() {
                 return Err(AppError::BadRequest(
-                    "unit_price_cents cannot be negative".to_string(),
+                    "Quote item name or description cannot be empty".to_string(),
+                ));
+            }
+            if !item.quantity.is_finite()
+                || item.quantity <= 0.0
+                || item.quantity.fract() != 0.0
+                || item.quantity > i32::MAX as f64
+            {
+                return Err(AppError::BadRequest(
+                    "Quote item quantity must be a positive integer".to_string(),
+                ));
+            }
+            if item.unit_price.is_sign_negative() {
+                return Err(AppError::BadRequest(
+                    "unit_price cannot be negative".to_string(),
                 ));
             }
             let discount = item.discount_percentage.unwrap_or(0.0);
@@ -705,17 +801,13 @@ impl RfqService {
             }
         }
 
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::Database(e))?;
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
 
         let quote_number = Self::next_quote_number(&mut tx, tenant_id).await?;
 
         // Calculate total
         let mut total: i64 = 0;
-        for item in &req.items {
+        for item in &req.line_items {
             let tax_rate = item.tax_rate.unwrap_or(0.0);
             let discount_pct = item.discount_percentage.unwrap_or(0.0);
             let subtotal = item.unit_price_cents * item.quantity as i64;
@@ -754,10 +846,18 @@ impl RfqService {
         .map_err(|e| AppError::Database(e))?;
 
         // Insert quote items
-        for item in &req.items {
+        for item in &req.line_items {
+            let qty_i32 = item.quantity.round() as i32;
+            let item_name = item
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| item.description.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+                .unwrap_or("Line item");
             let tax_rate = item.tax_rate.unwrap_or(0.0);
             let discount_pct = item.discount_percentage.unwrap_or(0.0);
-            let subtotal = item.unit_price_cents * item.quantity as i64;
+            let subtotal = item.unit_price_cents * qty_i32 as i64;
             let tax_cents = (subtotal as f64 * tax_rate / 100.0).round() as i64;
             let discount_cents = (subtotal as f64 * discount_pct / 100.0).round() as i64;
             let line_total = (subtotal + tax_cents - discount_cents).max(0);
@@ -780,8 +880,8 @@ impl RfqService {
             .bind(item.rfq_line_item_id)
             .bind(item.product_id)
             .bind(&item.sku)
-            .bind(&item.name)
-            .bind(item.quantity)
+            .bind(item_name)
+            .bind(qty_i32)
             .bind(item.unit_price_cents)
             .bind(tax_rate)
             .bind(tax_cents)
@@ -805,6 +905,7 @@ impl RfqService {
 
         self.write_audit_log(
             &mut tx,
+            tenant_id,
             rfq_id,
             Some(user_id),
             "quote_created",
@@ -834,31 +935,43 @@ impl RfqService {
         reason: Option<&str>,
     ) -> Result<RfqQuote, AppError> {
         // Bug 11 fix: tenant-scoped quote lookup via JOIN
-        let quote = Self::get_quote_by_id_scoped(&self.pool, quote_id, tenant_id).await?;
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
+
+        let quote = sqlx::query_as::<_, RfqQuote>(
+            r#"
+            SELECT q.*
+            FROM rfq_quotes q
+            JOIN rfq_requests r ON r.id = q.rfq_id
+            WHERE q.id = $1 AND r.tenant_id = $2
+            FOR UPDATE OF q
+            "#,
+        )
+        .bind(quote_id)
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::Database)?
+        .ok_or_else(|| AppError::NotFound("Quote not found".to_string()))?;
 
         if quote.status != "draft" {
+            let _ = tx.rollback().await;
             return Err(AppError::BadRequest(
                 "Only draft quotes can be submitted".to_string(),
             ));
         }
 
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::Database(e))?;
-
-        // Bug 1 fix: capture from RETURNING * before commit
         let updated_quote = sqlx::query_as::<_, RfqQuote>(
-            "UPDATE rfq_quotes SET status = 'submitted', updated_at = NOW() WHERE id = $1 RETURNING *",
+            "UPDATE rfq_quotes SET status = 'submitted', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 AND status = 'draft' RETURNING *",
         )
         .bind(quote_id)
+        .bind(tenant_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|e| AppError::Database(e))?;
+        .map_err(AppError::Database)?;
 
         self.write_audit_log(
             &mut tx,
+            tenant_id,
             quote.rfq_id,
             Some(user_id),
             "quote_submitted",
@@ -886,42 +999,61 @@ impl RfqService {
         user_id: Uuid,
         reason: Option<&str>,
     ) -> Result<RfqQuote, AppError> {
-        // Bug 11 fix: tenant-scoped
-        let quote = Self::get_quote_by_id_scoped(&self.pool, quote_id, tenant_id).await?;
+        // Atomic FOR UPDATE on BOTH parent RFQ and quote prevents double-acceptance & resurrecting expired/cancelled RFQs
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
+
+        let quote = sqlx::query_as::<_, RfqQuote>(
+            r#"
+            SELECT q.*
+            FROM rfq_quotes q
+            JOIN rfq_requests r ON r.id = q.rfq_id
+            WHERE q.id = $1 AND r.tenant_id = $2
+            FOR UPDATE OF q, r
+            "#,
+        )
+        .bind(quote_id)
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::Database)?
+        .ok_or_else(|| AppError::NotFound("Quote not found".to_string()))?;
 
         if quote.status != "submitted" {
+            let _ = tx.rollback().await;
             return Err(AppError::BadRequest(
                 "Only submitted quotes can be accepted".to_string(),
             ));
         }
 
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::Database(e))?;
-
-        // Bug 1 fix: capture from RETURNING *
-        let accepted_quote = sqlx::query_as::<_, RfqQuote>(
-            "UPDATE rfq_quotes SET status = 'accepted', updated_at = NOW() WHERE id = $1 RETURNING *",
-        )
-        .bind(quote_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| AppError::Database(e))?;
-
-        // Transition parent RFQ to accepted
-        sqlx::query(
-            "UPDATE rfq_requests SET status = 'accepted', updated_at = NOW() WHERE id = $1 AND tenant_id = $2",
+        // Verify parent RFQ is in a legal state to accept a quote (prevents double-accept or resurrecting cancelled/expired RFQs)
+        let parent_updated = sqlx::query(
+            "UPDATE rfq_requests SET status = 'accepted', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 AND status IN ('approved', 'quoted')",
         )
         .bind(quote.rfq_id)
         .bind(tenant_id)
         .execute(&mut *tx)
         .await
-        .map_err(|e| AppError::Database(e))?;
+        .map_err(AppError::Database)?;
+
+        if parent_updated.rows_affected() == 0 {
+            let _ = tx.rollback().await;
+            return Err(AppError::BadRequest(
+                "Parent RFQ is not eligible to accept a quote".to_string(),
+            ));
+        }
+
+        let accepted_quote = sqlx::query_as::<_, RfqQuote>(
+            "UPDATE rfq_quotes SET status = 'accepted', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 AND status = 'submitted' RETURNING *",
+        )
+        .bind(quote_id)
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(AppError::Database)?;
 
         self.write_audit_log(
             &mut tx,
+            tenant_id,
             quote.rfq_id,
             Some(user_id),
             "quote_accepted",
@@ -953,13 +1085,17 @@ impl RfqService {
         // Verify RFQ belongs to tenant
         Self::get_rfq_by_id_scoped(&self.pool, rfq_id, tenant_id).await?;
 
-        sqlx::query_as::<_, RfqAuditLog>(
-            "SELECT * FROM rfq_audit_logs WHERE rfq_id = $1 ORDER BY created_at ASC",
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
+        let logs = sqlx::query_as::<_, RfqAuditLog>(
+            "SELECT * FROM rfq_audit_logs WHERE rfq_id = $1 AND tenant_id = $2 ORDER BY created_at ASC",
         )
         .bind(rfq_id)
-        .fetch_all(&self.pool)
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(|e| AppError::Database(e))
+        .map_err(|e| AppError::Database(e))?;
+        let _ = tx.commit().await;
+        Ok(logs)
     }
 }
 
@@ -968,10 +1104,11 @@ impl RfqService {
 // ============================================================================
 
 fn extract_user_id(req: &HttpRequest) -> Uuid {
-    req.headers()
-        .get("x-user-id")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| Uuid::parse_str(s).ok())
+    // Strictly derive actor user_id from verified TenantContext extension — NEVER raw spoofable headers!
+    use actix_web::HttpMessage;
+    req.extensions()
+        .get::<TenantContext>()
+        .and_then(|ctx| ctx.user_id)
         .unwrap_or_else(Uuid::nil)
 }
 
@@ -1289,3 +1426,4 @@ pub fn configure_rfq_routes(cfg: &mut web::ServiceConfig) {
             .route("/rfqs/{rfq_id}/audit-log", web::get().to(get_audit_log)),
     );
 }
+

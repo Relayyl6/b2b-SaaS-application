@@ -1,3 +1,4 @@
+#![allow(unused)]
 // ============================================================================
 // handlers/lead_scoring.rs
 //
@@ -9,7 +10,7 @@
 // using a weighted multi-factor model. Scores are persisted in
 // `ai_lead_scores` and recalculated nightly by a background Tokio task.
 // ============================================================================
-
+use utoipa::ToSchema;
 use actix_web::{web, HttpResponse};
 use chrono::Utc;
 use platform::errors::AppError;
@@ -48,21 +49,6 @@ pub struct ScoreLeadResponse {
     pub scored_at: chrono::DateTime<chrono::Utc>,
     pub cached: bool,
 }
-
-
-
-
-
-
-
-
-
-// ============================================================================
-// Request / Response DTOs
-// ============================================================================
-
-use utoipa::ToSchema;
-
 
 // ============================================================================
 // Scoring Logic
@@ -235,9 +221,9 @@ pub async fn score_lead(
         .unwrap_or(0.0); // no record = assume brand-new / just arrived
 
     // ------------------------------------------------------------------
-    // Sweep 2: Postgres CRM — historical engagement signals
+    // Sweep 2: Postgres CRM — historical engagement signals (FORCE RLS)
     // ------------------------------------------------------------------
-    let pool = db.get_ref();
+    let mut tx = crate::db::begin_rls_tx(db.get_ref(), tenant_id).await?;
 
     // Count past interactions: meetings, demos, email opens
     let historical_row = sqlx::query(
@@ -253,7 +239,7 @@ pub async fn score_lead(
     )
     .bind(tenant_id)
     .bind(&domain)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!("CRM interaction query failed for lead scoring: {}", e);
@@ -321,12 +307,14 @@ pub async fn score_lead(
     .bind(&recommendation)
     .bind(serde_json::to_value(&factors).unwrap_or_default())
     .bind(scored_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| {
         error!("Failed to persist lead score for {}: {}", domain, e);
         AppError::Database(e)
     })?;
+
+    tx.commit().await.map_err(AppError::Database)?;
 
     info!(
         tenant_id  = %tenant_id,
@@ -373,13 +361,27 @@ pub async fn nightly_lead_scoring_worker(
 
         tokio::time::sleep(sleep_duration).await;
 
-        info!("Nightly lead scoring worker waking up");
+        const LEAD_SCORING_LOCK_KEY: i64 = 0x414E_414C_0005;
+        let lock_tx = match crate::db::try_acquire_job_lock(&pool, LEAD_SCORING_LOCK_KEY).await {
+            Ok(Some(tx)) => tx,
+            Ok(None) => {
+                info!("Nightly lead scoring skipped: another replica holds advisory lock");
+                continue;
+            }
+            Err(e) => {
+                error!("Nightly lead scoring lock error: {}", e);
+                continue;
+            }
+        };
+
+        info!("Nightly lead scoring worker waking up (leader lock acquired)");
 
         let leads: Vec<(Uuid, String)> = match sqlx::query(
             r#"
             SELECT DISTINCT tenant_id, company_domain
             FROM crm_interactions
             WHERE company_domain IS NOT NULL
+            LIMIT 1000
             "#,
         )
         .fetch_all(&pool)
@@ -391,6 +393,16 @@ pub async fn nightly_lead_scoring_worker(
                 .collect(),
             Err(e) => {
                 error!("Nightly lead scorer: failed to fetch leads: {}", e);
+                let _ = lock_tx.commit().await;
+                continue;
+            }
+        };
+
+        let mut redis_conn = match redis_client.get_multiplexed_async_connection().await {
+            Ok(c) => c,
+            Err(e) => {
+                error!("Nightly lead scorer: Redis unavailable: {}", e);
+                let _ = lock_tx.commit().await;
                 continue;
             }
         };
@@ -399,14 +411,6 @@ pub async fn nightly_lead_scoring_worker(
         let mut updated = 0usize;
 
         for (tenant_id, domain) in leads {
-            let mut redis_conn = match redis_client.get_multiplexed_async_connection().await {
-                Ok(c) => c,
-                Err(e) => {
-                    warn!("Redis unavailable for {}: {}. Skipping.", domain, e);
-                    continue;
-                }
-            };
-
             let clickstream_key = format!("clickstream:{}:{}", tenant_id, domain);
             let page_views: u32 = redis_conn
                 .scard::<_, u32>(&clickstream_key)
@@ -417,7 +421,15 @@ pub async fn nightly_lead_scoring_worker(
             let last_seen_ts: Option<i64> = redis_conn.get(&last_seen_key).await.unwrap_or(None);
             let days_since = last_seen_ts
                 .map(|ts| ((Utc::now().timestamp() - ts) as f64 / 86_400.0).max(0.0))
-                .unwrap_or(30.0); // stale if no record
+                .unwrap_or(30.0);
+
+            let mut tx = match crate::db::begin_rls_tx(&pool, tenant_id).await {
+                Ok(t) => t,
+                Err(e) => {
+                    warn!(tenant_id = %tenant_id, "Failed to open RLS tx for lead scoring: {:?}", e);
+                    continue;
+                }
+            };
 
             let hist_row = sqlx::query(
                 r#"
@@ -430,8 +442,30 @@ pub async fn nightly_lead_scoring_worker(
             )
             .bind(tenant_id)
             .bind(&domain)
-            .fetch_optional(&pool)
+            .fetch_optional(&mut *tx)
             .await;
+
+            // Preserve prior firmographic scores so nightly rescoring does not erase them
+            let prev_factors: Option<serde_json::Value> = sqlx::query_scalar(
+                "SELECT scoring_factors FROM ai_lead_scores WHERE tenant_id = $1 AND company_domain = $2 LIMIT 1"
+            )
+            .bind(tenant_id)
+            .bind(&domain)
+            .fetch_optional(&mut *tx)
+            .await
+            .ok()
+            .flatten();
+
+            let preserved_size = prev_factors
+                .as_ref()
+                .and_then(|v| v.get("company_size_score"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or_else(|| LeadScorer::score_company_size(None));
+            let preserved_industry = prev_factors
+                .as_ref()
+                .and_then(|v| v.get("industry_fit_score"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or_else(|| LeadScorer::score_industry(None));
 
             let (total_int, demo_cnt): (i64, i64) = hist_row
                 .ok()
@@ -445,8 +479,8 @@ pub async fn nightly_lead_scoring_worker(
             let factors = ScoringFactors {
                 page_view_score:             LeadScorer::score_page_views(page_views),
                 recency_score:               LeadScorer::score_recency(days_since),
-                company_size_score:          LeadScorer::score_company_size(None),
-                industry_fit_score:          LeadScorer::score_industry(None),
+                company_size_score:          preserved_size,
+                industry_fit_score:          preserved_industry,
                 historical_engagement_score: ((total_int as f64 * 10.0) + (demo_cnt as f64 * 20.0)).min(100.0),
             };
 
@@ -477,14 +511,19 @@ pub async fn nightly_lead_scoring_worker(
             .bind(rec)
             .bind(serde_json::to_value(&factors).unwrap_or_default())
             .bind(Utc::now())
-            .execute(&pool)
+            .execute(&mut *tx)
             .await;
 
             match result {
-                Ok(_) => updated += 1,
-                Err(e) => warn!("Failed to update score for {}: {}", domain, e),
+                Ok(_) => {
+                    if tx.commit().await.is_ok() {
+                        updated += 1;
+                    }
+                }
+                Err(e) => warn!(tenant_id = %tenant_id, domain = %domain, "Failed to update lead score: {}", e),
             }
         }
+        let _ = lock_tx.commit().await;
 
         info!(
             "Nightly lead scoring complete: {}/{} leads updated",
@@ -605,3 +644,4 @@ mod tests {
         assert!((score - 30.0).abs() < 0.01);
     }
 }
+

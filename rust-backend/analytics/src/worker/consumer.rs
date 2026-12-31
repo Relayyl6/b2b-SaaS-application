@@ -33,8 +33,14 @@ impl RabbitConsumer {
         redis_client: &web::Data<redis::Client>,
     ) -> Result<(), Error> {
         dotenv().ok();
-        let amqp_addr = env::var("AMQP_ADDR")
-            .unwrap_or_else(|_| "amqp://guest:guest@127.0.0.1:5672/%2f".into());
+        let Some(amqp_addr) = env::var("AMQP_URL")
+            .or_else(|_| env::var("AMQP_ADDR"))
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+        else {
+            tracing::info!("AMQP_URL/AMQP_ADDR not set; skipping RabbitMQ consumer (using Redis Streams)");
+            return Ok(());
+        };
 
         let rabbit_conn = Connection::connect(&amqp_addr, ConnectionProperties::default()).await?;
         let channel = rabbit_conn.create_channel().await?;
@@ -117,16 +123,21 @@ impl RabbitConsumer {
                 });
 
             let mut analytics_event: Event = match serde_json::from_slice::<serde_json::Value>(&delivery.data) {
-                Ok(val) => {
+                Ok(mut val) => {
                     let event_type = val.get("event_type").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
-                    // Prefer the event's own id if the payload carried one
-                    // (needed for cross-transport dedup); fall back to a
-                    // fresh id only if truly absent.
-                    let id = val.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
+                    let id = val
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| Uuid::parse_str(s).ok())
+                        .unwrap_or_else(Uuid::new_v4);
+                    // Persist generated ID back into payload so retries stay idempotent
+                    if val.get("id").is_none() || val["id"].is_null() {
+                        val["id"] = serde_json::Value::String(id.to_string());
+                    }
                     let tenant_id = val.get("tenant_id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
                     let timestamp = val.get("event_timestamp").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).unwrap_or_else(Utc::now);
                     Event {
-                        id: Some(id.unwrap_or_else(Uuid::new_v4)),
+                        id: Some(id),
                         tenant_id,
                         event_type,
                         event_timestamp: Some(timestamp),
@@ -140,15 +151,40 @@ impl RabbitConsumer {
                 }
             };
 
+            // Strictly validate x-tenant-id header vs payload tenant_id; reject mismatches and missing/nil tenant_id to DLQ
             if let Some(ref tid) = tenant_id_header {
-                if analytics_event.tenant_id.is_none() {
-                    if let Ok(parsed) = Uuid::parse_str(tid) {
-                        analytics_event.tenant_id = Some(parsed);
+                match Uuid::parse_str(tid) {
+                    Ok(header_tid) if !header_tid.is_nil() => {
+                        if let Some(pay_tid) = analytics_event.tenant_id {
+                            if pay_tid != header_tid {
+                                error!(
+                                    header_tenant_id = %header_tid,
+                                    payload_tenant_id = %pay_tid,
+                                    event_type = %analytics_event.event_type,
+                                    "AMQP tenant_id mismatch between header and payload — rejecting to DLQ"
+                                );
+                                channel.basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false }).await?;
+                                continue;
+                            }
+                        } else {
+                            analytics_event.tenant_id = Some(header_tid);
+                        }
+                        if analytics_event.data.get("tenant_id").is_none() || analytics_event.data["tenant_id"].is_null() {
+                            analytics_event.data["tenant_id"] = serde_json::Value::String(header_tid.to_string());
+                        }
+                    }
+                    _ => {
+                        error!(raw_header = %tid, "Invalid or nil x-tenant-id AMQP header — rejecting to DLQ");
+                        channel.basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false }).await?;
+                        continue;
                     }
                 }
-                if analytics_event.data.get("tenant_id").is_none() || analytics_event.data["tenant_id"].is_null() {
-                    analytics_event.data["tenant_id"] = serde_json::Value::String(tid.clone());
-                }
+            }
+
+            if analytics_event.tenant_id.map(|t| t.is_nil()).unwrap_or(true) {
+                error!(event_type = %analytics_event.event_type, "AMQP event missing valid tenant_id — rejecting to DLQ");
+                channel.basic_reject(delivery.delivery_tag, BasicRejectOptions { requeue: false }).await?;
+                continue;
             }
 
             let (db_res, redis_res, advanced_res): (Result<bool, sqlx::Error>, redis::RedisResult<i64>, Result<(), sqlx::Error>) = process_event(pool, redis_client, &analytics_event).await;
@@ -187,6 +223,10 @@ impl RabbitConsumer {
             // Fixed: a publish failure here no longer kills the whole
             // consumer loop via `?` — we log and leave the message unacked
             // so RabbitMQ redelivers the original instead.
+            // Backoff before republishing to prevent tight retry storms during transient outages
+            let backoff_ms = 500u64.saturating_mul(1u64 << (retries.clamp(0, 5) as u32));
+            tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+
             let publish_result = channel
                 .basic_publish(
                     exchange_name,

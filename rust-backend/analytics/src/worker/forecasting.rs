@@ -22,89 +22,92 @@ pub async fn run_forecaster(pool: PgPool, publisher: RabbitPublisher) {
     }
 }
 
+const FORECASTER_LOCK_KEY: i64 = 0x414E_414C_0004;
+
 async fn forecast_inventory(
     pool: &PgPool,
     publisher: &RabbitPublisher,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(mut lock_tx) = crate::db::try_acquire_job_lock(pool, FORECASTER_LOCK_KEY).await? else {
+        return Ok(());
+    };
+
     let forecasts = sqlx::query(
         r#"
-        WITH daily AS (
+        WITH recent_burn AS (
             SELECT
                 tenant_id,
                 product_id,
-                day,
-                COALESCE(restocked_qty, 0) - COALESCE(deducted_qty, 0) as net_change
+                (SUM(COALESCE(deducted_qty, 0)) - SUM(COALESCE(restocked_qty, 0)))::float8 / 30.0 AS daily_burn_rate
             FROM analytics.inventory_daily
             WHERE day >= NOW() - INTERVAL '30 days'
-        ),
-        cumulative AS (
-            SELECT
-                tenant_id,
-                product_id,
-                day,
-                EXTRACT(EPOCH FROM day)::float8 / 86400.0 as x,
-                SUM(net_change) OVER (PARTITION BY tenant_id, product_id ORDER BY day) as running_stock
-            FROM daily
-        ),
-        regression AS (
-            SELECT
-                tenant_id,
-                product_id,
-                regr_slope(running_stock, x) as slope,
-                COUNT(*) as n
-            FROM cumulative
             GROUP BY tenant_id, product_id
-            HAVING COUNT(*) > 1
         ),
         current_stock AS (
-            SELECT tenant_id, product_id,
-                   SUM(COALESCE(restocked_qty, 0)) - SUM(COALESCE(deducted_qty, 0)) as stock
+            SELECT
+                tenant_id,
+                product_id,
+                SUM(COALESCE(restocked_qty, 0)) - SUM(COALESCE(deducted_qty, 0)) AS stock
             FROM analytics.inventory_daily
             GROUP BY tenant_id, product_id
         )
         SELECT
-            r.tenant_id,
-            r.product_id,
-            r.slope,
-            cs.stock as current_stock
-        FROM regression r
-        JOIN current_stock cs ON cs.tenant_id = r.tenant_id AND cs.product_id = r.product_id
-        WHERE r.slope < 0 AND cs.stock > 0
+            rb.tenant_id,
+            rb.product_id,
+            rb.daily_burn_rate,
+            cs.stock AS current_stock
+        FROM recent_burn rb
+        JOIN current_stock cs ON cs.tenant_id = rb.tenant_id AND cs.product_id = rb.product_id
+        WHERE rb.daily_burn_rate > 1e-6 AND cs.stock > 0
+        LIMIT 1000
         "#,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *lock_tx)
     .await?;
+
+    let alert_bucket = Utc::now().format("%Y-%m-%d").to_string();
 
     for row in forecasts {
         let tenant_id: Uuid = row.get("tenant_id");
-        let product_id: i64 = row.get("product_id");
-        let slope: f64 = row.get("slope");
+        let product_id: Uuid = row.get("product_id");
+        let daily_burn_rate: f64 = row.get("daily_burn_rate");
         let current_stock: i64 = row.get("current_stock");
 
-        let days_to_zero = current_stock as f64 / (-slope);
-        if days_to_zero <= 7.0 {
+        if !daily_burn_rate.is_finite() || daily_burn_rate <= 1e-6 {
+            continue;
+        }
+        let days_to_zero = current_stock as f64 / daily_burn_rate;
+        if days_to_zero.is_finite() && days_to_zero <= 7.0 {
             info!(
-                "Tenant {} product {} forecast to run out in {:.1} days",
-                tenant_id, product_id, days_to_zero
+                tenant_id = %tenant_id,
+                product_id = %product_id,
+                days_to_zero = days_to_zero,
+                "Product forecast to deplete within 7 days"
+            );
+            let deterministic_id = Uuid::new_v5(
+                &Uuid::NAMESPACE_OID,
+                format!("depletion:{}:{}:{}", tenant_id, product_id, alert_bucket).as_bytes(),
             );
             let ev = Event {
-                id: Some(Uuid::new_v4()),
+                id: Some(deterministic_id),
                 tenant_id: Some(tenant_id),
                 event_type: "inventory.depletion_warning".to_string(),
                 event_timestamp: Some(Utc::now()),
                 data: json!({
+                    "id": deterministic_id,
                     "tenant_id": tenant_id,
                     "product_id": product_id,
                     "days_to_zero": days_to_zero,
                     "current_stock": current_stock,
-                    "daily_depletion_rate": -slope,
+                    "daily_depletion_rate": daily_burn_rate,
                 }),
             };
             if let Err(e) = publisher.publish(ev).await {
-                error!("Failed to publish depletion warning: {}", e);
+                error!(tenant_id = %tenant_id, product_id = %product_id, error = %e, "Failed to publish depletion warning");
             }
         }
     }
 
+    lock_tx.commit().await?;
     Ok(())
 }

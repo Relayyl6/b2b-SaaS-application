@@ -1,46 +1,33 @@
+#![allow(unused)]
 use analytics::*;
-// ============================================================================
-// FULLY UPGRADED MAIN.RS - PRODUCTION READY
-// ============================================================================
-//
-// Key Upgrades Applied:
-// 1. Single unified startup path (no duplication)
-// 2. Proper service lifecycle: pool → migrations → services → workers → server
-// 3. Graceful degradation: critical vs optional services
-// 4. Comprehensive error handling with context
-// 5. Circuit breaker pattern for external services
-// 6. Service registration with web::Data (Pattern 10)
-// 7. Worker lifecycle management (spawn, monitor, restart)
-// 8. Configuration validation at startup
-// 9. Health check initialization
-// 10. Proper shutdown signal handling
-//
 
-
-
-use handlers::{AnalyticsRepo, AIService};
+use actix_web::{middleware as actix_middleware, web, App, HttpResponse, HttpServer};
+use analytics::cache::CacheService;
 use analytics::publisher::RabbitPublisher;
 use analytics::recommendations::RecommendationService;
 use analytics::worker::consumer::RabbitConsumer;
-use analytics::cache::CacheService;
-use actix_web::{web, App, HttpServer, middleware as actix_middleware};
 use dotenvy::dotenv;
+use handlers::{AIService, AnalyticsRepo};
 use platform::db_router::DynamicPoolRouter;
-use platform::middleware::tenant_middleware::TenantAuthMiddleware;
+use platform::middleware::rate_limiter::RateLimiter;
+use platform::middleware::request_id::RequestId;
+use platform::middleware::tenant_middleware::{load_jwks_from_env, TenantAuthMiddleware};
+use platform::streams::StreamPublisher;
 use redis::Client as RedisClient;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::Executor;
 use std::env;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::RwLock;
 use tokio::signal;
-use tracing::{error, info, warn, instrument};
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
+use tracing::{error, info, instrument, warn};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
-use tracing_subscriber::FmtSubscriber;
 
 // ============================================================================
-// Service Health Status (for monitoring)
+// Service Health Status
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,47 +59,15 @@ impl ServiceStatus {
 }
 
 // ============================================================================
-// OpenAPI Configuration
+// OpenAPI Configuration (Synced ONLY to Wired Handlers)
 // ============================================================================
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(handlers::crm_enhanced::catalog_list_3d_assets,
-        handlers::crm_enhanced::catalog_retry_3d_asset,
-        handlers::crm_enhanced::catalog_cancel_3d_asset_generation,
-        handlers::crm_enhanced::catalog_get_3d_asset_status,
-        handlers::crm_enhanced::catalog_generate_3d_asset,
-        handlers::crm_enhanced::crm_issue_wallet_credit,
-        handlers::crm_enhanced::crm_analyze_csat,
-        handlers::crm_enhanced::crm_trigger_sync,
-        handlers::crm_enhanced::growth_launch_campaign,
-        handlers::crm_enhanced::crm_adjust_net_terms,
+    paths(
         handlers::get_analytics,
         handlers::post_analytics,
-        handlers::health,
-        handlers::ai_semantic_search,
-        handlers::ai_get_dynamic_price,
-        handlers::ai_get_inventory_forecast,
-        handlers::ai_evaluate_fraud_risk,
-        handlers::ai_get_demand_forecast,
-        handlers::ai_get_churn_risk,
-        handlers::ai_score_image_quality,
-        handlers::ai_get_recommendations,
-        handlers::crm_score_lead,
-        handlers::crm_trigger_cart_recovery,
-        handlers::crm_predict_churn,
-        handlers::catalog_auto_tag_image,
-        handlers::catalog_semantic_search,
-        handlers::catalog_get_cross_sells,
-        handlers::crm_calculate_lead_score,
-        handlers::crm_setup_contract_alert,
-        handlers::catalog_configure_partitioning,
-        handlers::catalog_build_personalized_index,
-        handlers::ai_evaluate_abandonment,
         handlers::ai_support_triage,
-        handlers::create_support_category,
-        handlers::list_support_categories,
-        handlers::triage_webhook,
         handlers::get_triage_analytics,
         crate::handlers::lead_scoring::score_lead,
         handlers::rfq_handlers::create_rfq,
@@ -123,17 +78,14 @@ impl ServiceStatus {
         handlers::rfq_handlers::approve_rfq,
         handlers::rfq_handlers::reject_rfq,
         handlers::rfq_handlers::cancel_rfq,
-        handlers::rfq_handlers::create_quote,
-        handlers::rfq_handlers::submit_quote,
-        handlers::rfq_handlers::accept_quote,
         handlers::rfq_handlers::get_audit_log,
-        handlers::procurement_handlers::ai_generate_pos
+        handlers::procurement_handlers::ai_generate_pos,
+        recommendations::get_personalized_feed,
+        recommendations::get_trending_recommendations,
+        recommendations::get_similar_products
     ),
-        components(schemas(
-          crate::generated_models::CrmSetupContractAlertRequest,
-          crate::generated_models::CatalogAutoTagImageRequest,
-          crate::generated_models::AiGetRecommendationsRequest,
-          crate::models::AnalyticsEvent,
+    components(schemas(
+        crate::models::AnalyticsEvent,
         crate::models::Event,
         crate::models::AnalyticsRequestQuery,
         crate::models::AnalyticsRequestBody,
@@ -143,90 +95,13 @@ impl ServiceStatus {
         handlers::missing_models::TriageCustomerHistory,
         handlers::missing_models::SatisfactionScore,
         handlers::missing_models::TriageSentimentAnalysis,
-        handlers::missing_models::SentimentAnalysis,
         handlers::missing_models::SentimentType,
         handlers::missing_models::SatisfactionLevel,
         handlers::missing_models::TicketCategory,
-        handlers::missing_models::CategoryCreatedResponse,
         handlers::missing_models::TriageAnalyticsResponse,
-        handlers::missing_models::TicketProcessedResponse,
-        
-        handlers::missing_models::FraudRiskFactor,
-        handlers::missing_models::CrmCalculateLeadScoreRequest,
-        handlers::missing_models::AiEvaluateFraudRiskRequest,
-        handlers::missing_models::AiGetChurnRiskRequest,
-        handlers::missing_models::ChurnRiskFactor,
-        handlers::missing_models::AiGetRecommendationsResponse,
-        handlers::missing_models::RecommendedProduct,
-        handlers::missing_models::AiGetChurnRiskResponse,
-        handlers::missing_models::ImageIssue,
-        handlers::missing_models::AiScoreImageQualityResponse,
-        handlers::missing_models::HistoricalPoint,
-        handlers::missing_models::AiGetDemandForecastResponse,
-        handlers::missing_models::AiGetDemandForecastRequest,
-        handlers::missing_models::PricingFactor,
-        handlers::missing_models::AiScoreImageQualityRequest,
-        handlers::missing_models::AiGetInventoryForecastResponse,
-        handlers::missing_models::AiGetInventoryForecastRequest,
-        handlers::missing_models::AiEvaluateFraudRiskResponse,
-        handlers::missing_models::AiGetDynamicPriceRequest,
-        handlers::missing_models::AiGetDynamicPriceResponse,
-        handlers::missing_models::AiSemanticSearchRequest,
-        handlers::missing_models::AiSemanticSearchResult,
-        handlers::missing_models::AiSemanticSearchResponse,
-        handlers::missing_models::CatalogGenerate3DAssetRequest,
-        handlers::missing_models::Catalog3DDimensions,
-        handlers::missing_models::CatalogGenerate3DAssetResponse,
-        handlers::missing_models::Catalog3DAssetJobStatusResponse,
-        handlers::missing_models::CatalogConfigurePartitioningRequest,
-        handlers::missing_models::CatalogConfigurePartitioningResponse,
-        handlers::missing_models::CatalogBuildPersonalizedIndexRequest,
-        handlers::missing_models::CatalogBuildPersonalizedIndexResponse,
-        handlers::missing_models::OrderHistoryUserInfo,
-        handlers::missing_models::OrderHistoryEntry,
-        handlers::missing_models::OrderTimelineEntry,
-        handlers::missing_models::LeadScoreComponents,
-        handlers::missing_models::LeadScoreMetrics,
-        handlers::missing_models::CatalogGetCrossSellsRequest,
-        handlers::missing_models::CrossSellItem,
-        handlers::missing_models::RecState,
-        handlers::missing_models::CatalogSearchResultEnhanced,
-        handlers::missing_models::CatalogImageAttributes,
-        handlers::missing_models::CvServiceResponse,
-        handlers::missing_models::CrmChurnFactor,
-        handlers::missing_models::ScoreComponent,
-        handlers::missing_models::JobStatus,
-        handlers::missing_models::CrmPredictChurnRequest,
-        handlers::missing_models::CrmTriggerCartRecoveryRequest,
-        handlers::missing_models::CrmTriggerCartRecoveryResponse,
-        handlers::missing_models::CrmPredictChurnResponse,
-        handlers::missing_models::CrmAggregateChurnResponse,
-        handlers::missing_models::CrmLeadScoreResponse,
-        handlers::missing_models::CrmSetupContractAlertResponse,
-        handlers::missing_models::CrmAdjustNetTermsRequest,
-        handlers::missing_models::CrmAdjustNetTermsResponse,
         crate::handlers::lead_scoring::ScoreLeadRequest,
         crate::handlers::lead_scoring::ScoreLeadResponse,
         crate::handlers::lead_scoring::ScoringFactors,
-        handlers::missing_models::GrowthLaunchCampaignRequest,
-        handlers::missing_models::GrowthLaunchCampaignResponse,
-        handlers::missing_models::CrmTriggerSyncRequest,
-        handlers::missing_models::CrmTriggerSyncResponse,
-        handlers::missing_models::DateRangeFilter,
-        handlers::missing_models::CrmAnalyzeCsatRequest,
-        handlers::missing_models::CsatDistribution,
-        handlers::missing_models::MonthlyCsat,
-        handlers::missing_models::CsatTrends,
-        handlers::missing_models::SentimentAnalysis,
-        handlers::missing_models::CrmAnalyzeCsatResponse,
-        handlers::missing_models::CrmIssueWalletCreditRequest,
-        handlers::missing_models::CrmIssueWalletCreditResponse,
-        handlers::missing_models::AiEvaluateAbandonmentRequest,
-        handlers::missing_models::AiEvaluateAbandonmentResponse,
-        handlers::missing_models::AbandonmentAction,
-        handlers::missing_models::ActionDetails,
-        handlers::missing_models::OfferDetails,
-        // RFQ Structs
         handlers::missing_models::CreateRfqRequest,
         handlers::missing_models::CreateRfqLineItemRequest,
         handlers::missing_models::UpdateRfqRequest,
@@ -239,25 +114,26 @@ impl ServiceStatus {
         handlers::missing_models::RfqQuote,
         handlers::missing_models::RfqQuoteItem,
         handlers::missing_models::RfqAuditLog,
-        // Procurement Structs
         handlers::missing_models::GeneratePosRequest,
         handlers::missing_models::GeneratePosResponse,
-        handlers::missing_models::AiGeneratedPo,
-        // Semantic Search Structs
-        handlers::missing_models::SemanticSearchRequest,
-        handlers::missing_models::SemanticSearchResponse,
-        handlers::missing_models::SemanticSearchResult
+        recommendations::RecommendationAlgorithm,
+        recommendations::RecommendationReason,
+        recommendations::RecommendationQuery,
+        recommendations::PaginationInfo,
+        recommendations::RecommendationMetadata,
+        recommendations::RecommendationsResponse
     ))
 )]
 struct ApiDoc;
 
 // ============================================================================
-// Application State (shared via web::Data)
+// Application State
 // ============================================================================
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: Arc<sqlx::PgPool>,
+    pub db_router: Arc<DynamicPoolRouter>,
     pub redis_client: Arc<RedisClient>,
     pub ai_service: Arc<AIService>,
     pub recommendation_service: Arc<RecommendationService>,
@@ -267,24 +143,33 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Non-panicking deep readiness check for PostgreSQL and Redis.
     pub async fn health_check(&self) -> ServiceStatus {
         let mut status = self.status.read().await.clone();
 
-        // Check database
-        status.database = match self.pool.acquire().await {
+        // Check database via lightweight query
+        status.database = match sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(self.pool.as_ref())
+            .await
+        {
             Ok(_) => ServiceHealth::Healthy,
             Err(e) => {
-                error!("Database health check failed: {}", e);
+                error!(error = %e, "Database health check failed");
                 ServiceHealth::Unhealthy
             }
         };
 
-        // Check Redis
-        status.redis = match redis::cmd("PING").query_async::<_, String>(&mut self.redis_client.get_multiplexed_async_connection().await.unwrap()).await
-        {
-            Ok(_) => ServiceHealth::Healthy,
+        // Check Redis without `.unwrap()` panic on connection outage
+        status.redis = match self.redis_client.get_multiplexed_async_connection().await {
+            Ok(mut conn) => match redis::cmd("PING").query_async::<_, String>(&mut conn).await {
+                Ok(_) => ServiceHealth::Healthy,
+                Err(e) => {
+                    warn!(error = %e, "Redis PING failed during health check");
+                    ServiceHealth::Degraded
+                }
+            },
             Err(e) => {
-                warn!("Redis health check failed: {}", e);
+                warn!(error = %e, "Redis connection failed during health check");
                 ServiceHealth::Degraded
             }
         };
@@ -306,55 +191,81 @@ pub struct Config {
     pub ml_endpoint: String,
     pub cv_endpoint: String,
     pub recommendation_model_endpoint: String,
-    pub amqp_url: String,
+    pub notification_endpoint: String,
+    pub amqp_url: Option<String>,
     pub log_level: String,
+    pub run_migrations: bool,
+    pub enable_swagger: bool,
+    pub workers: usize,
 }
 
 impl Config {
-    #[instrument]
     pub fn from_env() -> Result<Self, String> {
         dotenv().ok();
+        let is_prod = env::var("ENVIRONMENT").as_deref() == Ok("production");
 
         let service_port = env::var("SERVICE_PORT")
-            .unwrap_or_else(|_| "3007".to_string())
+            .unwrap_or_else(|_| platform::contracts::service_ports::ANALYTICS_PORT.to_string())
             .parse::<u16>()
             .map_err(|e| format!("Invalid SERVICE_PORT: {}", e))?;
 
         let database_url = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL not set")?;
-
-        let redis_url = env::var("REDIS_URL")
-            .unwrap_or_else(|_| "redis://localhost:6379".to_string());
-
-        let ml_endpoint = env::var("ML_SERVICE_URL")
-            .unwrap_or_else(|_| "http://localhost:8000".to_string());
-
-        let cv_endpoint = env::var("CV_SERVICE_URL")
-            .unwrap_or_else(|_| "http://localhost:8001".to_string());
-
-        let recommendation_model_endpoint = env::var("ML_MODEL_ENDPOINT")
-            .unwrap_or_else(|_| "http://localhost:8000".to_string());
-
-        let amqp_url = env::var("AMQP_URL")
-            .unwrap_or_else(|_| "amqp://localhost:5672".to_string());
-
-        let log_level = env::var("RUST_LOG")
-            .unwrap_or_else(|_| "info".to_string());
-
-        // Validation
-        if database_url.is_empty() {
+        if database_url.trim().is_empty() {
             return Err("DATABASE_URL cannot be empty".to_string());
         }
-        if service_port == 0 || service_port > 65535 {
-            return Err(format!("Invalid service port: {}", service_port));
+        if service_port == 0 {
+            return Err("Invalid service port: 0".to_string());
         }
 
-        info!(
-            service_port = service_port,
-            ml_endpoint = &ml_endpoint,
-            cv_endpoint = &cv_endpoint,
-            log_level = &log_level,
-            "Configuration loaded successfully"
-        );
+        let redis_url = env::var("REDIS_URL").or_else(|_| {
+            if is_prod {
+                Err("REDIS_URL must be explicitly configured in production".to_string())
+            } else {
+                Ok("redis://127.0.0.1:6379".to_string())
+            }
+        })?;
+
+        let ml_endpoint = env::var("ML_SERVICE_URL")
+            .or_else(|_| env::var("ML_ENDPOINT"))
+            .unwrap_or_else(|_| "http://127.0.0.1:8000".to_string());
+
+        let cv_endpoint = env::var("CV_SERVICE_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:8001".to_string());
+
+        let recommendation_model_endpoint = env::var("ML_MODEL_ENDPOINT")
+            .unwrap_or_else(|_| ml_endpoint.clone());
+
+        let notification_endpoint = env::var("NOTIFICATIONS_SERVICE_URL")
+            .or_else(|_| env::var("NOTIFICATION_ENDPOINT"))
+            .unwrap_or_else(|_| {
+                platform::contracts::service_ports::resolve_service_url(
+                    "NOTIFICATIONS_SERVICE_URL",
+                    platform::contracts::service_ports::NOTIFICATIONS_PORT,
+                )
+            });
+
+        let amqp_url = env::var("AMQP_URL")
+            .or_else(|_| env::var("AMQP_ADDR"))
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+
+        let log_level = env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string());
+
+        // Default: run migrations automatically in dev, require explicit RUN_MIGRATIONS=true in prod
+        let run_migrations = match env::var("RUN_MIGRATIONS") {
+            Ok(v) => v == "true" || v == "1",
+            Err(_) => !is_prod,
+        };
+
+        let enable_swagger = env::var("ENABLE_SWAGGER")
+            .map(|v| v == "true" || v == "1")
+            .unwrap_or(false);
+
+        let workers = env::var("HTTP_WORKERS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n >= 1 && n <= 64)
+            .unwrap_or(4);
 
         Ok(Config {
             service_port,
@@ -363,279 +274,318 @@ impl Config {
             ml_endpoint,
             cv_endpoint,
             recommendation_model_endpoint,
+            notification_endpoint,
             amqp_url,
             log_level,
+            run_migrations,
+            enable_swagger,
+            workers,
         })
     }
 }
 
 // ============================================================================
-// Service Initialization (Pattern 10: Build once at startup)
+// Service Initialization
 // ============================================================================
 
 #[instrument(skip_all)]
 async fn initialize_services(config: &Config) -> Result<AppState, Box<dyn std::error::Error>> {
     info!("Initializing core services...");
 
-    // 1. Database Pool (CRITICAL)
-    info!("Connecting to database...");
+    // 1. Database Pool with per-connection statement_timeout guard (AUD-17)
     let pool = PgPoolOptions::new()
         .max_connections(20)
         .acquire_timeout(Duration::from_secs(10))
+        .after_connect(|conn, _meta| {
+            Box::pin(async move {
+                conn.execute("SET statement_timeout = '15s'").await?;
+                Ok(())
+            })
+        })
         .connect(&config.database_url)
         .await?;
 
-    info!("Running database migrations...");
-    sqlx::migrate!("./migrations").run(&pool).await?;
-    info!("Database ready");
+    if config.run_migrations {
+        info!("Running database migrations (RUN_MIGRATIONS=true)...");
+        let mut migrator = sqlx::migrate!("./migrations");
+        migrator.set_ignore_missing(true);
+        migrator.run(&pool).await?;
+    } else {
+        info!("Skipping in-process migrations (RUN_MIGRATIONS=false)");
+    }
 
+    let db_router = DynamicPoolRouter::new(pool.clone());
 
-    // 2. Redis Client (CRITICAL)
-    info!("Connecting to Redis...");
+    // 2. Redis Client
     let redis_client = RedisClient::open(config.redis_url.as_str())?;
-    
-    // Verify Redis connectivity
-    redis::cmd("PING")
-        .query_async::<_, String>(&mut redis_client.get_multiplexed_async_connection().await?)
-        .await?;
-    info!("Redis ready");
+    {
+        let mut conn = redis_client.get_multiplexed_async_connection().await?;
+        let _: String = redis::cmd("PING").query_async(&mut conn).await?;
+    }
+    info!("Database and Redis initialized");
 
-    // 3. Analytics Repository
-    info!("Initializing analytics repository...");
     let analytics_repo = AnalyticsRepo::new(&pool);
-
-    // 4. AI Service (with embedding cache)
-    info!("Initializing AI service...");
-    let ai_service = AIService::new(
-        config.ml_endpoint.clone(),
-        config.cv_endpoint.clone(),
-    );
-
-    // 5. Recommendation Service
-    info!("Initializing recommendation service...");
-    let recommendation_service = RecommendationService::new(
-        pool.clone(),
-        config.recommendation_model_endpoint.clone(),
-    );
-
-    // 6. Cache Service
-    info!("Initializing cache service...");
+    let ai_service = AIService::new(config.ml_endpoint.clone(), config.cv_endpoint.clone());
+    let recommendation_service =
+        RecommendationService::new(pool.clone(), config.recommendation_model_endpoint.clone());
     let cache_service = CacheService::new();
 
-    // 7. Create initial status
     let status = ServiceStatus {
         database: ServiceHealth::Healthy,
         redis: ServiceHealth::Healthy,
-        rabbit: ServiceHealth::Healthy,
+        rabbit: ServiceHealth::Degraded,
         ml_service: ServiceHealth::Healthy,
     };
 
-    let app_state = AppState {
+    Ok(AppState {
         pool: Arc::new(pool),
+        db_router: Arc::new(db_router),
         redis_client: Arc::new(redis_client),
         ai_service: Arc::new(ai_service),
         recommendation_service: Arc::new(recommendation_service),
         analytics_repo: Arc::new(analytics_repo),
         cache_service: Arc::new(cache_service),
         status: Arc::new(RwLock::new(status)),
-    };
-
-    info!("All core services initialized successfully");
-    Ok(app_state)
+    })
 }
 
 // ============================================================================
-// Worker Initialization (Pattern 10: Spawn at startup)
+// Background Workers (Cancellation-Aware + Central Outbox Sync)
 // ============================================================================
 
 #[instrument(skip_all)]
-async fn spawn_workers(app_state: &AppState, config: &Config) {
+async fn spawn_workers(app_state: &AppState, config: &Config, shutdown_token: CancellationToken) {
     info!("Starting background workers...");
 
-    // Worker 1: Rabbit Consumer (CRITICAL)
+    // Worker 0: Transactional Outbox -> Central Event Store & Redis Streams (CRITICAL)
+    match StreamPublisher::new(&config.redis_url) {
+        Ok(stream_publisher) => {
+            platform::streams::start_outbox_worker(app_state.pool.as_ref().clone(), stream_publisher);
+            info!("Transactional outbox worker started (syncing to domain streams + stream:central_events)");
+        }
+        Err(e) => {
+            error!(error = %e, "Failed to initialize StreamPublisher for outbox worker");
+        }
+    }
+
+    // Worker 1: RabbitMQ Consumer (Inbound Firehose -> analytics.events)
     {
         let consumer = RabbitConsumer::new(app_state.pool.as_ref());
         let pool = app_state.pool.clone();
         let redis = app_state.redis_client.clone();
         let status = app_state.status.clone();
+        let cancel = shutdown_token.clone();
 
         tokio::spawn(async move {
             info!("RabbitConsumer starting...");
+            let redis_data = web::Data::from(redis.clone());
             loop {
-                match consumer.run(pool.as_ref(), &actix_web::web::Data::from(redis.clone())).await {
-                    Ok(_) => {
-                        info!("RabbitConsumer completed successfully");
+                tokio::select! {
+                    _ = cancel.cancelled() => {
+                        info!("RabbitConsumer shutting down cleanly");
                         break;
                     }
-                    Err(e) => {
-                        error!("RabbitConsumer error: {}, restarting in 10s...", e);
-                        {
-                            let mut s = status.write().await;
-                            s.rabbit = ServiceHealth::Unhealthy;
+                    res = consumer.run(pool.as_ref(), &redis_data) => {
+                        match res {
+                            Ok(_) => break,
+                            Err(e) => {
+                                error!(error = %e, "RabbitConsumer error, restarting in 10s");
+                                status.write().await.rabbit = ServiceHealth::Unhealthy;
+                                tokio::select! {
+                                    _ = cancel.cancelled() => break,
+                                    _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                                }
+                            }
                         }
-                        tokio::time::sleep(Duration::from_secs(10)).await;
                     }
                 }
             }
         });
     }
 
-    // Worker 2: Redis Consumer (CRITICAL)
+    // Worker 2: Redis Streams Consumer (All Platform + Analytics Events -> analytics.events)
     {
         let pool = app_state.pool.clone();
         let redis = app_state.redis_client.clone();
         let status = app_state.status.clone();
         let recommendation_service = app_state.recommendation_service.clone();
+        let cancel = shutdown_token.clone();
 
         tokio::spawn(async move {
             info!("RedisConsumer starting...");
             loop {
-                match analytics::worker::redis_consumer::run_redis_consumer(
-                    pool.as_ref().clone(),
-                    web::Data::from(redis.clone()),
-                    recommendation_service.clone(),
-                )
-                .await
-                {
-                    Ok(_) => {
-                        info!("RedisConsumer completed successfully");
+                tokio::select! {
+                    _ = cancel.cancelled() => {
+                        info!("RedisConsumer shutting down cleanly");
                         break;
                     }
-                    Err(e) => {
-                        error!("RedisConsumer error: {}, restarting in 10s...", e);
-                        {
-                            let mut s = status.write().await;
-                            s.redis = ServiceHealth::Degraded;
+                    res = analytics::worker::redis_consumer::run_redis_consumer(
+                        pool.as_ref().clone(),
+                        web::Data::from(redis.clone()),
+                        recommendation_service.clone(),
+                    ) => {
+                        match res {
+                            Ok(_) => break,
+                            Err(e) => {
+                                error!(error = %e, "RedisConsumer error, restarting in 10s");
+                                status.write().await.redis = ServiceHealth::Degraded;
+                                tokio::select! {
+                                    _ = cancel.cancelled() => break,
+                                    _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                                }
+                            }
                         }
-                        tokio::time::sleep(Duration::from_secs(10)).await;
                     }
                 }
             }
         });
     }
 
-    // Worker 3: Rabbit Publisher + Forecaster (OPTIONAL)
+    // Worker 3: Rabbit Publisher + Inventory Forecaster (Advisory-Locked)
     {
         let status = app_state.status.clone();
         let pool = app_state.pool.clone();
         let amqp_url = config.amqp_url.clone();
+        let cancel = shutdown_token.clone();
 
-        tokio::spawn(async move {
-            match RabbitPublisher::new().await {
-                Ok(publisher) => {
-                    info!("RabbitPublisher initialized");
-                    {
-                        let mut s = status.write().await;
-                        s.rabbit = ServiceHealth::Healthy;
+        if let Some(amqp_url) = config.amqp_url.clone() {
+            tokio::spawn(async move {
+                match RabbitPublisher::with_url(amqp_url).await {
+                    Ok(publisher) => {
+                        status.write().await.rabbit = ServiceHealth::Healthy;
+                        tokio::select! {
+                            _ = cancel.cancelled() => info!("Forecaster shutting down cleanly"),
+                            _ = analytics::worker::forecasting::run_forecaster(
+                                pool.as_ref().clone(),
+                                publisher,
+                            ) => {}
+                        }
                     }
-
-                    analytics::worker::forecasting::run_forecaster(
-                        pool.as_ref().clone(),
-                        publisher,
-                    ).await;
-                    
-                    info!("Forecaster ran successfully");
-                }
-                Err(e) => {
-                    warn!(
-                        "Failed to initialize RabbitPublisher: {}. Forecaster disabled (non-critical)",
-                        e
-                    );
-                    {
-                        let mut s = status.write().await;
-                        s.rabbit = ServiceHealth::Degraded;
+                    Err(e) => {
+                        warn!(error = %e, "Failed to initialize RabbitPublisher; forecaster disabled");
+                        status.write().await.rabbit = ServiceHealth::Degraded;
                     }
                 }
-            }
-        });
+            });
+        } else {
+            info!("AMQP_URL/AMQP_ADDR not set — running on Redis Streams only (MVP mode, RabbitMQ disabled)");
+        }
     }
 
-    // Worker 4: Health Check Monitor (ALWAYS RUNS)
+    // Worker 4: Health Check Monitor
     {
-        let status = app_state.status.clone();
         let app_state_clone = app_state.clone();
-
+        let cancel = shutdown_token.clone();
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(30)).await;
-                let health = app_state_clone.health_check().await;
-                info!("Health check: {}", health.summary());
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {
+                        let health = app_state_clone.health_check().await;
+                        info!(summary = %health.summary(), "Periodic health check");
+                    }
+                }
             }
         });
     }
 
-    // Worker 5: Cron Scheduler (Sweepers)
+    // Worker 4b: Nightly Lead Scoring Worker (Advisory-Locked)
+    {
+        let pool_clone = app_state.pool.as_ref().clone();
+        let redis_clone = app_state.redis_client.as_ref().clone();
+        let cancel = shutdown_token.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = cancel.cancelled() => info!("Nightly lead scoring worker shutting down"),
+                _ = crate::handlers::nightly_lead_scoring_worker(pool_clone, redis_clone) => {}
+            }
+        });
+    }
+
+    // Worker 5: Cron Scheduler (Advisory-Locked Sweepers)
     {
         let pool = app_state.pool.clone();
+        let cancel = shutdown_token.clone();
         tokio::spawn(async move {
             use tokio_cron_scheduler::{Job, JobScheduler};
-            
-            let sched = JobScheduler::new().await.expect("Failed to create job scheduler");
 
-            // RFQ expiry — every 5 minutes
+            let mut sched = match JobScheduler::new().await {
+                Ok(s) => s,
+                Err(e) => {
+                    error!(error = %e, "Failed to create job scheduler");
+                    return;
+                }
+            };
+
             let pool_rfq = pool.clone();
-            sched.add(
-                Job::new_async("0 */5 * * * *", move |_, _| {
-                    let p = pool_rfq.clone();
-                    Box::pin(async move {
-                        crate::sweepers::rfq_expiry::sweep_expired_rfqs(p.as_ref().clone()).await;
-                    })
+            if let Ok(job) = Job::new_async("0 */5 * * * *", move |_, _| {
+                let p = pool_rfq.clone();
+                Box::pin(async move {
+                    crate::sweepers::rfq_expiry::sweep_expired_rfqs(p.as_ref().clone()).await;
                 })
-                .expect("Failed to create RFQ expiry job"),
-            )
-            .await
-            .expect("Failed to add RFQ expiry job");
+            }) {
+                let _ = sched.add(job).await;
+            }
 
-            // Order review prompts — every 30 minutes
             let pool_review = pool.clone();
-            sched.add(
-                Job::new_async("0 */30 * * * *", move |_, _| {
-                    let p = pool_review.clone();
-                    Box::pin(async move {
-                        crate::sweepers::order_review::sweep_review_prompts(p.as_ref().clone()).await;
-                    })
+            if let Ok(job) = Job::new_async("0 */30 * * * *", move |_, _| {
+                let p = pool_review.clone();
+                Box::pin(async move {
+                    crate::sweepers::order_review::sweep_review_prompts(p.as_ref().clone()).await;
                 })
-                .expect("Failed to create review prompt job"),
-            )
-            .await
-            .expect("Failed to add review prompt job");
+            }) {
+                let _ = sched.add(job).await;
+            }
 
-            // Campaign deactivation — every hour
             let pool_campaign = pool.clone();
-            sched.add(
-                Job::new_async("0 0 * * * *", move |_, _| {
-                    let p = pool_campaign.clone();
-                    Box::pin(async move {
-                        crate::sweepers::campaign_deactivation::sweep_expired_campaigns(p.as_ref().clone()).await;
-                    })
+            if let Ok(job) = Job::new_async("0 0 * * * *", move |_, _| {
+                let p = pool_campaign.clone();
+                Box::pin(async move {
+                    crate::sweepers::campaign_deactivation::sweep_expired_campaigns(
+                        p.as_ref().clone(),
+                    )
+                    .await;
                 })
-                .expect("Failed to create campaign deactivation job"),
-            )
-            .await
-            .expect("Failed to add campaign deactivation job");
+            }) {
+                let _ = sched.add(job).await;
+            }
 
-            sched.start().await.expect("Failed to start job scheduler");
+            if let Err(e) = sched.start().await {
+                error!(error = %e, "Failed to start cron job scheduler");
+                return;
+            }
+
+            cancel.cancelled().await;
+            info!("Shutting down cron job scheduler...");
+            let _ = sched.shutdown().await;
         });
     }
 
     info!("All background workers spawned");
 }
 
-
 // ============================================================================
-// Signal Handling (Graceful Shutdown)
+// Graceful Shutdown Signal Handling (Real SIGTERM on Unix + Ctrl-C)
 // ============================================================================
 
 async fn shutdown_signal() {
-    let sigterm = async { std::future::pending::<()>().await };
-
-    let sigint = async {
-        signal::ctrl_c().await
+    let ctrl_c = async {
+        let _ = signal::ctrl_c().await;
     };
 
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sigterm) = signal::unix::signal(signal::unix::SignalKind::terminate()) {
+            sigterm.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
     tokio::select! {
-        _ = sigterm => info!("Received SIGTERM"),
-        _ = sigint => info!("Received SIGINT"),
+        _ = ctrl_c => info!("Received SIGINT"),
+        _ = terminate => info!("Received SIGTERM"),
     }
 }
 
@@ -644,181 +594,160 @@ async fn shutdown_signal() {
 // ============================================================================
 
 #[tokio::main]
-#[instrument]
 async fn main() -> std::io::Result<()> {
-    if std::env::var("DUMP_OPENAPI").is_ok() {
+    if env::var("DUMP_OPENAPI").is_ok() {
         let spec = ApiDoc::openapi().to_pretty_json().unwrap();
-        std::fs::write("../sdk/openapi.json", spec).unwrap();
+        std::fs::write("../sdk/openapi.json", spec)?;
         std::process::exit(0);
     }
 
-    // =========================================================================
-    // Setup Tracing
-    // =========================================================================
+    let config = Config::from_env().unwrap_or_else(|e| {
+        eprintln!("Configuration error: {}", e);
+        std::process::exit(1);
+    });
 
-    let config = Config::from_env()
-        .map_err(|e| {
-            eprintln!("❌ Configuration error: {}", e);
-            std::process::exit(1);
-        })
-        .unwrap();
+    // Wire OpenTelemetry + structured JSON logging + Prometheus metrics (AUD-23)
+    platform::observability::init_observability("analytics");
+    platform::metrics::init_metrics("analytics");
 
-    let subscriber = FmtSubscriber::builder()
-        .with_env_filter(&config.log_level)
-        .finish();
-    let _ = tracing::subscriber::set_global_default(subscriber);
+    let jwks = load_jwks_from_env().unwrap_or_else(|e| {
+        error!(error = %e, "JWKS initialization failed");
+        std::process::exit(1);
+    });
 
-    info!("========================================");
-    info!("Analytics Service v2.0 (Enterprise)");
-    info!("========================================");
+    info!(port = config.service_port, "Starting Analytics Service (Hardened)");
 
-    // =========================================================================
-    // Initialize Core Services
-    // =========================================================================
-
-    let app_state = initialize_services(&config)
-        .await
-        .map_err(|e| {
-            error!("❌ Service initialization failed: {}", e);
-            std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "Service initialization failed",
-            )
-        })?;
+    let app_state = initialize_services(&config).await.map_err(|e| {
+        error!(error = %e, "Service initialization failed");
+        std::io::Error::new(std::io::ErrorKind::Other, "Service initialization failed")
+    })?;
 
     let app_state_web = web::Data::new(app_state.clone());
 
-    // Build SupportTriageService once here in main() scope using the
-    // already-initialised pool, then wrap in Arc for the server closure.
-    let ml_endpoint = env::var("ML_ENDPOINT")
-        .unwrap_or_else(|_| "http://localhost:8000".to_string());
-    let notification_endpoint = env::var("NOTIFICATION_ENDPOINT")
-        .unwrap_or_else(|_| "http://localhost:8001".to_string());
     let triage_svc = crate::handlers::SupportTriageService::new(
         app_state.pool.as_ref().clone(),
-        ml_endpoint,
-        notification_endpoint,
+        config.ml_endpoint.clone(),
+        config.notification_endpoint.clone(),
     );
-    triage_svc.initialize().await
-        .map_err(|e| std::io::Error::new(
-            std::io::ErrorKind::Other,
-            format!("Support triage warm-up failed: {:?}", e),
-        ))?;
+    if let Err(e) = triage_svc.initialize().await {
+        warn!(error = ?e, "Support triage warm-up warning (continuing with lazy per-tenant models)");
+    }
     let support_triage_svc = Arc::new(triage_svc);
 
-    // Bug 9 fix: RfqService is built ONCE here and shared via web::Data.
-    // Previously it was being constructed inside each request handler,
-    // which meant the in-memory CacheService was thrown away on every request.
-    let rfq_service = web::Data::new(
-        handlers::rfq_handlers::RfqService::new(
-            app_state.pool.as_ref().clone(),
-            app_state.redis_client.as_ref().clone(),
-        )
-    );
+    let rfq_service = web::Data::new(handlers::rfq_handlers::RfqService::new(
+        app_state.pool.as_ref().clone(),
+        app_state.redis_client.as_ref().clone(),
+    ));
 
-    // =========================================================================
-    // Spawn Background Workers
-    // =========================================================================
+    let shutdown_token = CancellationToken::new();
+    spawn_workers(&app_state, &config, shutdown_token.clone()).await;
 
-    spawn_workers(&app_state, &config).await;
-
-    // =========================================================================
-    // Start HTTP Server
-    // =========================================================================
-
-    info!(
-        "Starting HTTP server on 0.0.0.0:{}",
-        config.service_port
-    );
+    let enable_swagger = config.enable_swagger;
+    let redis_for_rl = app_state.redis_client.as_ref().clone();
 
     let server = HttpServer::new(move || {
-        App::new()
+        let mut app = App::new()
+            .wrap(RequestId)
+            .wrap(actix_middleware::Logger::default())
+            .wrap(
+                actix_middleware::DefaultHeaders::new()
+                    .add(("X-Content-Type-Options", "nosniff"))
+                    .add(("X-Frame-Options", "DENY"))
+                    .add(("Referrer-Policy", "strict-origin-when-cross-origin"))
+                    .add(("Strict-Transport-Security", "max-age=63072000; includeSubDomains"))
+                    .add(("Cache-Control", "no-store")),
+            )
             .wrap(actix_middleware::NormalizePath::trim())
             .wrap(actix_middleware::Compress::default())
-            .wrap(TenantAuthMiddleware::with_redis(
-                app_state_web.redis_client.as_ref().clone(),
-            ))
+            .wrap(RateLimiter {
+                redis_client: redis_for_rl.clone(),
+            })
+            .wrap(
+                TenantAuthMiddleware::with_redis(app_state_web.redis_client.as_ref().clone())
+                    .with_jwks(jwks.clone()),
+            )
+            .app_data(web::JsonConfig::default().limit(1024 * 1024))
+            .app_data(web::PayloadConfig::new(1024 * 1024))
             .app_data(app_state_web.clone())
             .app_data(web::Data::new(app_state_web.pool.as_ref().clone()))
+            .app_data(web::Data::new(app_state_web.db_router.as_ref().clone()))
             .app_data(web::Data::new(app_state_web.ai_service.as_ref().clone()))
-            .app_data(web::Data::new(app_state_web.recommendation_service.as_ref().clone()))
+            .app_data(web::Data::new(
+                app_state_web.recommendation_service.as_ref().clone(),
+            ))
             .app_data(web::Data::new(app_state_web.analytics_repo.as_ref().clone()))
+            .app_data(web::Data::new(app_state_web.cache_service.as_ref().clone()))
             .app_data(web::Data::new(app_state_web.redis_client.as_ref().clone()))
             .app_data(web::Data::from(support_triage_svc.clone()))
             .app_data(rfq_service.clone())
-            .service(
-                SwaggerUi::new("/swagger-ui/{_:.*}")
-                    .url("/api-docs/openapi.json", ApiDoc::openapi()),
-            )
             .configure(routes::configure)
             .configure(reporting::configure)
             .configure(recommendations::configure)
-            .configure(generated_routes::configure)
-            .configure(handlers::rfq_handlers::configure_rfq_routes)
-            .route(
-                "/health",
-                web::get().to(health_check),
-            )
+            .configure(health_routes::configure)
+            .route("/healthz", web::get().to(liveness_probe))
+            .route("/readyz", web::get().to(health_check))
+            .route("/health", web::get().to(health_check));
+
+        if enable_swagger {
+            app = app.service(
+                SwaggerUi::new("/swagger-ui/{_:.*}")
+                    .url("/api-docs/openapi.json", ApiDoc::openapi()),
+            );
+        }
+
+        app
     })
     .bind(format!("0.0.0.0:{}", config.service_port))?
     .shutdown_timeout(30)
-    .workers(4)
+    .workers(config.workers)
     .run();
 
     let server_handle = server.handle();
-
-    // =========================================================================
-    // Spawn Shutdown Handler
-    // =========================================================================
-
+    let cancel_for_signal = shutdown_token.clone();
     tokio::spawn(async move {
         shutdown_signal().await;
-        info!("Initiating graceful shutdown...");
+        info!("Initiating graceful shutdown of workers and HTTP server...");
+        cancel_for_signal.cancel();
         server_handle.stop(true).await;
     });
 
-    // =========================================================================
-    // Run Server
-    // =========================================================================
-
-    info!("✓ Analytics Service is ready ({}:{})", "0.0.0.0", config.service_port);
+    info!(port = config.service_port, "Analytics Service is ready");
     server.await?;
-
-    info!("✓ Analytics Service shut down cleanly");
+    info!("Analytics Service shut down cleanly");
     Ok(())
 }
 
 // ============================================================================
-// Health Check Handler
+// Health & Readiness Probes
 // ============================================================================
 
+/// Fast liveness probe — returns 200 OK as long as the HTTP event loop is responsive.
+pub async fn liveness_probe() -> HttpResponse {
+    HttpResponse::Ok().json(serde_json::json!({
+        "status": "alive",
+        "service": "analytics",
+        "timestamp": chrono::Utc::now().to_rfc3339()
+    }))
+}
+
+/// Deep readiness probe — checks PostgreSQL & Redis without panicking.
 #[instrument(skip_all)]
-pub async fn health_check(
-    state: web::Data<AppState>,
-) -> actix_web::HttpResponse {
+pub async fn health_check(state: web::Data<AppState>) -> HttpResponse {
     let health = state.health_check().await;
+    let body = serde_json::json!({
+        "status": if health.is_critical_ok() { "healthy" } else { "unhealthy" },
+        "services": {
+            "database": format!("{:?}", health.database),
+            "redis": format!("{:?}", health.redis),
+            "rabbit": format!("{:?}", health.rabbit),
+            "ml_service": format!("{:?}", health.ml_service),
+        },
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+    });
 
     if health.is_critical_ok() {
-        actix_web::HttpResponse::Ok().json(serde_json::json!({
-            "status": "healthy",
-            "services": {
-                "database": format!("{:?}", health.database),
-                "redis": format!("{:?}", health.redis),
-                "rabbit": format!("{:?}", health.rabbit),
-                "ml_service": format!("{:?}", health.ml_service),
-            },
-            "timestamp": chrono::Utc::now().to_rfc3339(),
-        }))
+        HttpResponse::Ok().json(body)
     } else {
-        actix_web::HttpResponse::ServiceUnavailable().json(serde_json::json!({
-            "status": "unhealthy",
-            "services": {
-                "database": format!("{:?}", health.database),
-                "redis": format!("{:?}", health.redis),
-                "rabbit": format!("{:?}", health.rabbit),
-                "ml_service": format!("{:?}", health.ml_service),
-            },
-            "timestamp": chrono::Utc::now().to_rfc3339(),
-        }))
+        HttpResponse::ServiceUnavailable().json(body)
     }
 }

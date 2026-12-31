@@ -179,9 +179,9 @@ impl AnalyticsRepo {
         let mut bind_values: Vec<String> = Vec::new(); // placeholder for debug (we bind properly later)
         // include time clause as first
         where_clauses.push(where_time_clause);
-        // Explicit tenant_id filter for tenant isolation clarity
+        // Explicit tenant_id UUID filter for tenant isolation
         let tenant_str = tenant.tenant_id.to_string();
-        where_clauses.push(format!("tenant_id = ${}", bind_values.len() + 1));
+        where_clauses.push(format!("tenant_id = ${}::uuid", bind_values.len() + 1));
         bind_values.push(tenant_str.clone());
         // allowed filter columns: union of allowed_group_by plus some known columns
         let mut allowed_filters = allowed_cols.to_vec().to_vec(); // allowed group_by
@@ -201,7 +201,7 @@ impl AnalyticsRepo {
             if !key_sanitized {
                 return HttpResponse::BadRequest().json(json!({"error":"invalid filter key"}));
             }
-            if !allowed_filters.iter().any(|a| *a == key) {
+            if key == "tenant_id" || !allowed_filters.iter().any(|a| *a == key) {
                 return HttpResponse::BadRequest()
                     .json(json!({"error": format!("filter not allowed: {}", key)}));
             }
@@ -222,10 +222,8 @@ impl AnalyticsRepo {
         let inner_select = if !group_by_cols.is_empty() {
             // SELECT <group-by cols>, SUM(<aggregate_field>) AS value FROM <table> WHERE ... GROUP BY <group-by cols> ORDER BY value DESC LIMIT n
             let group_cols_csv = group_by_cols.join(", ");
-            let limit_clause = match limit {
-                Some(l) => format!("LIMIT {}", l),
-                None => "".to_string(),
-            };
+            let safe_limit = limit.unwrap_or(100).clamp(1, 1000);
+            let limit_clause = format!("LIMIT {}", safe_limit);
             let order_clause = match order_by.as_deref() {
                 Some("value_desc") => "ORDER BY value DESC".to_string(),
                 Some("value_asc") => "ORDER BY value ASC".to_string(),
@@ -233,18 +231,13 @@ impl AnalyticsRepo {
                 Some("day_asc") => "ORDER BY day ASC".to_string(),
                 _ => "ORDER BY value DESC".to_string(),
             };
-            let mut agg_safe = "";
-            if !aggregate_field.is_empty() {
-                agg_safe = if aggregate_field
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '_')
-                {
-                    &aggregate_field
-                } else {
-                    return HttpResponse::BadRequest()
-                        .json(json!({"error":"invalid aggregate_field"}));
-                };
-            }
+            let allowed_aggs = allowed_aggregate_fields(metric.as_str());
+            let agg_safe = if allowed_aggs.contains(&aggregate_field.as_str()) {
+                aggregate_field.as_str()
+            } else {
+                return HttpResponse::BadRequest()
+                    .json(json!({"error": "aggregate_field not allowed for metric"}));
+            };
             format!(
                 "
                     SELECT {group_cols}, SUM({agg})::numeric AS value
@@ -261,11 +254,8 @@ impl AnalyticsRepo {
                  limit = limit_clause
             )
         } else {
-            // fallback: raw select *
-            let limit_clause = match limit {
-                Some(l) => format!("LIMIT {}", l),
-                None => "".to_string(),
-            };
+            let safe_limit = limit.unwrap_or(100).clamp(1, 1000);
+            let limit_clause = format!("LIMIT {}", safe_limit);
             format!(
                 "SELECT * FROM {} {} ORDER BY day DESC {}",
                 table, where_clause, limit_clause
@@ -305,31 +295,45 @@ impl AnalyticsRepo {
         match qx.fetch_one(&mut *tx).await {
             Ok(row) => {
                 let _ = tx.commit().await;
-                // get JSON from "data" column
                 let v: Value = row.try_get("data").unwrap_or(Value::Null);
-                HttpResponse::Ok().json(json!({
-                    "sql": final_sql,
-                    "result": v
-                }))
+                HttpResponse::Ok().json(json!({ "result": v }))
             }
-            Err(e) => HttpResponse::InternalServerError()
-                .json(json!({"error": format!("{}", e), "sql": final_sql})),
+            Err(e) => {
+                tracing::error!(tenant_id = %tenant.tenant_id, error = %e, "Analytics query failed");
+                HttpResponse::InternalServerError().json(json!({"error": "Analytics query failed"}))
+            }
         }
     }
 }
 
 pub async fn metric_table_map() -> std::collections::HashMap<&'static str, &'static str> {
     let mut map = std::collections::HashMap::new();
-    map.insert("revenue", "revenue_metrics");
-    map.insert("signups", "user_metrics");
+    map.insert("revenue", "analytics.revenue_daily");
+    map.insert("orders", "analytics.orders_daily");
+    map.insert("inventory", "analytics.inventory_daily");
+    map.insert("supplier_webhooks", "analytics.supplier_webhooks_daily");
+    map.insert("supplier_disputes", "analytics.supplier_disputes_daily");
     map
+}
+
+pub fn allowed_aggregate_fields(metric: &str) -> Vec<&'static str> {
+    match metric {
+        "revenue" => vec!["revenue", "gross_volume", "orders"],
+        "orders" => vec!["orders", "gross_volume"],
+        "inventory" => vec!["restocked_qty", "deducted_qty"],
+        "supplier_webhooks" => vec!["webhook_count", "failure_count"],
+        "supplier_disputes" => vec!["dispute_count", "total_disputed_amount"],
+        _ => vec![],
+    }
 }
 
 pub fn allowed_group_by(metric: &str) -> Vec<&'static str> {
     match metric {
-        "revenue" => vec!["tenant_id", "product_id", "supplier_id"],
-        "signups" => vec!["tenant_id", "user_id", "device_type", "country", "campaign_source"],
-        _ => vec!["tenant_id"],
+        "revenue" => vec!["tenant_id", "day", "supplier_id"],
+        "orders" => vec!["tenant_id", "day", "supplier_id"],
+        "inventory" => vec!["tenant_id", "day", "product_id"],
+        "supplier_webhooks" | "supplier_disputes" => vec!["tenant_id", "day", "supplier_id"],
+        _ => vec!["tenant_id", "day"],
     }
 }
 
@@ -339,7 +343,7 @@ pub fn parse_window_to_interval(window: &str) -> Option<&'static str> {
         "daily" => Some("1 day"),
         "weekly" => Some("1 week"),
         "monthly" => Some("1 month"),
-        _ => Some("1 day"),
+        _ => None,
     }
 }
 

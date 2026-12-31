@@ -11,9 +11,9 @@ CREATE TABLE IF NOT EXISTS tenant_sequences (
 
 CREATE TABLE IF NOT EXISTS rfq_requests (
     id                     UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id              UUID          NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    account_id             UUID          REFERENCES accounts(id) ON DELETE SET NULL,
-    user_id                UUID          REFERENCES users(id) ON DELETE SET NULL,
+    tenant_id              UUID          NOT NULL,
+    account_id             UUID,
+    user_id                UUID,
     rfq_number             VARCHAR(50)   NOT NULL,
     status                 VARCHAR(50)   NOT NULL DEFAULT 'draft',
     total_value            BIGINT        NOT NULL DEFAULT 0,

@@ -1,3 +1,4 @@
+#![allow(unused)]
 use actix_web::{web, HttpResponse, Responder};
 use crate::handlers::missing_models::{
     AiEvaluateFraudRiskRequest, AiEvaluateFraudRiskResponse, FraudRiskFactor,
@@ -52,6 +53,9 @@ impl AbandonmentService {
         tenant_id: Uuid,
         req: &AiEvaluateAbandonmentRequest,
     ) -> Result<AiEvaluateAbandonmentResponse, AppError> {
+        if req.cart_value.unwrap_or(0.0) > 500.0 && self.discount_service_url.is_empty() {
+            tracing::warn!("High value cart, but discount service URL is empty");
+        }
         let cart_id = Uuid::parse_str(&req.cart_id)
             .map_err(|_| AppError::BadRequest("Invalid cart_id UUID".to_string()))?;
 
@@ -124,8 +128,7 @@ impl AbandonmentService {
         cart_id: Uuid,
         req: &AiEvaluateAbandonmentRequest,
     ) -> Result<AbandonmentContext, AppError> {
-        let mut tx = self.pool.begin().await
-            .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
 
         // 1. Get cart details
         let cart = self.get_cart_details(&mut tx, tenant_id, cart_id).await?;
@@ -338,8 +341,8 @@ impl AbandonmentService {
                 p.in_stock,
                 p.metadata as product_metadata
             FROM cart_items ci
-            LEFT JOIN products p ON p.id = ci.product_id
-            LEFT JOIN categories c ON c.id = p.category_id
+            LEFT JOIN products p ON p.id = ci.product_id AND p.tenant_id = $2
+            LEFT JOIN categories c ON c.id = p.category_id AND c.tenant_id = $2
             WHERE ci.cart_id = $1 AND ci.tenant_id = $2
             "#,
         )
@@ -357,7 +360,8 @@ impl AbandonmentService {
                 // FIXED: `product_name` comes from a LEFT JOIN to `products`,
                 // which is explicitly written to tolerate a missing/deleted
                 // product (hence `Option` already used for category_id,
-                // category_name, in_stock, metadata just below). `name` was
+                // category_name, in_stock, metadata just below). 
+// name` was
                 // the one field left as a bare `String`, which would panic
                 // on decode the moment a cart references a deleted product.
                 // Changed the struct field to `Option<String>` to match.
@@ -590,7 +594,7 @@ impl AbandonmentService {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e: reqwest::Error| AppError::Internal)?;
+            .map_err(|e: reqwest::Error| { tracing::error!("Reqwest Error: {}", e); AppError::Internal })?;
 
         let payload = json!({
             "features": features,
@@ -614,7 +618,7 @@ impl AbandonmentService {
                 let response: reqwest::Response = response;
                 if response.status().is_success() {
                     let result: serde_json::Value = response.json::<serde_json::Value>().await
-                        .map_err(|e: reqwest::Error| AppError::Internal)?;
+                        .map_err(|e: reqwest::Error| { tracing::error!("Reqwest Error: {}", e); AppError::Internal })?;
 
                     let action_probs: HashMap<String, f64> = result["action_probabilities"]
                         .as_object()
@@ -1097,8 +1101,7 @@ impl AbandonmentService {
         );
 
         // Store discount in database
-        let mut tx = self.pool.begin().await
-            .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
 
         let expires_at = Utc::now() + Duration::hours(24);
 
@@ -1148,6 +1151,7 @@ impl AbandonmentService {
         decision: &ActionDecision,
         confidence: f64,
     ) -> Result<(), AppError> {
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
         sqlx::query::<sqlx::Postgres>(
             r#"
             INSERT INTO ai_abandonment_actions (
@@ -1178,9 +1182,10 @@ impl AbandonmentService {
         .bind(context.recovery_probability)
         .bind(&context.segment)
         .bind(Utc::now())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        tx.commit().await.map_err(AppError::Database)?;
 
         Ok(())
     }
@@ -1198,6 +1203,7 @@ impl AbandonmentService {
 
         let scheduled_at = Utc::now() + Duration::minutes(decision.details.delay_minutes as i64);
 
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
         sqlx::query::<sqlx::Postgres>(
             r#"
             INSERT INTO abandonment_action_queue (
@@ -1223,9 +1229,10 @@ impl AbandonmentService {
         .bind(&decision.details.message_template)
         .bind(scheduled_at)
         .bind(Utc::now())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        tx.commit().await.map_err(AppError::Database)?;
 
         info!(
             "Abandonment action queued for cart {}: action={:?}, scheduled_at={}",
@@ -1277,28 +1284,31 @@ pub async fn ai_evaluate_abandonment(
 }
 
 pub async fn ai_abandonment_webhook(
-    req: web::Json<serde_json::Value>,
+    http_req: actix_web::HttpRequest,
+    raw_body: web::Bytes,
     pool: web::Data<PgPool>,
-    // FIXED: same normalization as above.
     tenant_ctx: Option<web::ReqData<TenantContext>>,
 ) -> Result<HttpResponse, AppError> {
     let tenant_id = tenant_ctx
         .ok_or_else(|| AppError::Unauthorized("Missing tenant context".to_string()))?
         .tenant_id;
 
-    // Process webhook data
+    crate::webhook_auth::verify_tenant_webhook(&http_req, &raw_body, pool.get_ref(), tenant_id)
+        .await?;
+
+    let req: serde_json::Value = serde_json::from_slice(&raw_body)
+        .map_err(|_| AppError::BadRequest("Invalid JSON payload".to_string()))?;
+
     let event_type = req["event_type"].as_str().unwrap_or("unknown");
     let cart_id = req["cart_id"].as_str()
         .and_then(|s| Uuid::parse_str(s).ok())
         .ok_or_else(|| AppError::BadRequest("Invalid cart_id".to_string()))?;
 
-    info!("Received abandonment webhook: event={}, cart={}", event_type, cart_id);
+    info!(tenant_id = %tenant_id, event_type = %event_type, cart_id = %cart_id, "Received verified abandonment webhook");
 
-    // Update cart status based on webhook
-    let mut tx = pool.begin().await
-        .map_err(|e: sqlx::Error| AppError::Database(e))?;
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id).await?;
 
-    match event_type {
+    let res = match event_type {
         "cart_abandoned" => {
             sqlx::query::<sqlx::Postgres>(
                 r#"
@@ -1313,7 +1323,7 @@ pub async fn ai_abandonment_webhook(
             .bind(tenant_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e: sqlx::Error| AppError::Database(e))?;
+            .map_err(|e: sqlx::Error| AppError::Database(e))?
         }
         "cart_recovered" => {
             sqlx::query::<sqlx::Postgres>(
@@ -1329,11 +1339,16 @@ pub async fn ai_abandonment_webhook(
             .bind(tenant_id)
             .execute(&mut *tx)
             .await
-            .map_err(|e: sqlx::Error| AppError::Database(e))?;
+            .map_err(|e: sqlx::Error| AppError::Database(e))?
         }
         _ => {
             return Err(AppError::BadRequest(format!("Unknown event type: {}", event_type)));
         }
+    };
+
+    if res.rows_affected() == 0 {
+        let _ = tx.rollback().await;
+        return Err(AppError::NotFound(format!("Cart {} not found", cart_id)));
     }
 
     tx.commit().await
@@ -1346,3 +1361,12 @@ pub async fn ai_abandonment_webhook(
         "processed_at": Utc::now(),
     })))
 }
+
+
+
+
+
+
+
+
+

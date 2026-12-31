@@ -38,6 +38,18 @@ pub struct AnalyticsEvent {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
+impl AnalyticsEvent {
+    pub fn extract_primary_id(&self) -> Uuid {
+        self.order_id
+            .or(self.product_id)
+            .or(self.supplier_id)
+            .or(self.user_id)
+            .or(self.reservation_id)
+            .unwrap_or_else(Uuid::new_v4)
+    }
+}
+
+
 // =============================
 // (what is published to RabbitMQ)
 // =============================

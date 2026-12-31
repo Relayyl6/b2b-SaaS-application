@@ -12,13 +12,15 @@ pub enum PublishError {
     Json(#[from] serde_json::Error),
     #[error("rabbitMQ error: {0}")]
     Rabbit(#[from] lapin::Error),
+    #[error("configuration error: {0}")]
+    Config(String),
+    #[error("broker nacked event: {0}")]
+    BrokerNack(String),
 }
 
 const EXCHANGE_NAME: &str = "analytics_events_topic";
 
 /// Holds one long-lived AMQP connection/channel, reconnecting on failure.
-/// Build this ONCE at startup and share it via web::Data / Arc — do not
-/// construct it per publish call.
 #[derive(Clone)]
 pub struct RabbitPublisher {
     amqp_addr: String,
@@ -27,8 +29,21 @@ pub struct RabbitPublisher {
 
 impl RabbitPublisher {
     pub async fn new() -> Result<Self, PublishError> {
-        let amqp_addr = env::var("AMQP_ADDR")
-            .unwrap_or_else(|_| "amqp://guest:guest@127.0.0.1:5672/%2f".into());
+        let amqp_addr = env::var("AMQP_URL")
+            .or_else(|_| env::var("AMQP_ADDR"))
+            .or_else(|_| {
+                if env::var("ENVIRONMENT").as_deref() == Ok("production") {
+                    Err(PublishError::Config(
+                        "AMQP_URL or AMQP_ADDR must be configured in production".to_string(),
+                    ))
+                } else {
+                    Ok("amqp://guest:guest@127.0.0.1:5672/%2f".to_string())
+                }
+            })?;
+        Self::with_url(amqp_addr).await
+    }
+
+    pub async fn with_url(amqp_addr: String) -> Result<Self, PublishError> {
         let publisher = Self {
             amqp_addr,
             channel: Arc::new(RwLock::new(None)),
@@ -46,7 +61,6 @@ impl RabbitPublisher {
                 }
             }
         }
-        // Reconnect: only one writer rebuilds it, others reuse the result.
         let mut guard = self.channel.write().await;
         if let Some(ch) = guard.as_ref() {
             if ch.status().connected() {
@@ -73,21 +87,25 @@ impl RabbitPublisher {
     }
 
     pub async fn publish(&self, ev: Event) -> Result<(), PublishError> {
+        let tenant_id = match ev.tenant_id {
+            Some(tid) if !tid.is_nil() => tid,
+            _ => {
+                return Err(PublishError::Config(format!(
+                    "Refusing to publish event {} without non-nil tenant_id",
+                    ev.event_type
+                )));
+            }
+        };
+
         let channel = self.ensure_channel().await?;
         let routing_key = ev.event_type.clone();
         let payload = serde_json::to_vec(&ev)?;
 
         let mut headers = FieldTable::default();
-        // Read the event's own tenant_id field, not a JSON sub-field that's
-        // never actually populated by callers.
-        if let Some(tenant_id) = ev.tenant_id {
-            headers.insert(
-                "x-tenant-id".into(),
-                lapin::types::AMQPValue::LongString(tenant_id.to_string().into()),
-            );
-        } else {
-            warn!("publishing event {} with no tenant_id", ev.event_type);
-        }
+        headers.insert(
+            "x-tenant-id".into(),
+            lapin::types::AMQPValue::LongString(tenant_id.to_string().into()),
+        );
 
         let confirm = channel
             .basic_publish(
@@ -98,13 +116,14 @@ impl RabbitPublisher {
                 BasicProperties::default().with_delivery_mode(2).with_headers(headers),
             )
             .await?
-            .await?; // now genuinely waits on a broker ack, since confirm_select is set
+            .await?;
 
         if confirm.is_nack() {
-            error!("broker nacked event {}", ev.event_type);
+            error!(tenant_id = %tenant_id, event_type = %ev.event_type, "Broker NACKed event");
+            return Err(PublishError::BrokerNack(ev.event_type));
         }
 
-        info!("Published event {:?}", ev.event_type);
+        info!(tenant_id = %tenant_id, event_type = %ev.event_type, "Published event to AMQP");
         Ok(())
     }
 }

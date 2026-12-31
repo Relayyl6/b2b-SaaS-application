@@ -86,6 +86,10 @@ pub async fn create_report(
         RETURNING id, name, report_type, created_at
     "#;
 
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id)
+        .await
+        .map_err(|_| actix_web::error::ErrorInternalServerError("failed to start transaction"))?;
+
     let row = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>)>(query)
         .bind(report_id)
         .bind(tenant_id)
@@ -94,12 +98,15 @@ pub async fn create_report(
         .bind(&req_body.report_type)
         .bind(&req_body.configuration)
         .bind(&req_body.schedule)
-        .fetch_one(pool.get_ref())
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| {
             error!("failed to create report for tenant {}: {}", tenant_id, e);
             actix_web::error::ErrorInternalServerError("failed to create report")
         })?;
+    tx.commit()
+        .await
+        .map_err(|_| actix_web::error::ErrorInternalServerError("failed to commit report"))?;
 
     Ok(HttpResponse::Created().json(ReportResponse {
         id: row.0,
@@ -137,12 +144,16 @@ pub async fn generate_report_now(
     // work against it — otherwise any authenticated caller could enqueue
     // generation for a report_id belonging to a different tenant just by
     // guessing/enumerating UUIDs, since the INSERT below never checked.
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id)
+        .await
+        .map_err(|_| actix_web::error::ErrorInternalServerError("internal error"))?;
+
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM saved_reports WHERE id = $1 AND tenant_id = $2)",
     )
     .bind(report_id)
     .bind(tenant_id)
-    .fetch_one(pool.get_ref())
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| {
         error!("failed to look up report {}: {}", report_id, e);
@@ -150,6 +161,7 @@ pub async fn generate_report_now(
     })?;
 
     if !exists {
+        let _ = tx.rollback().await;
         return Err(actix_web::error::ErrorNotFound("report not found"));
     }
 
@@ -164,12 +176,15 @@ pub async fn generate_report_now(
         .bind(task_id)
         .bind(tenant_id)
         .bind(report_id)
-        .fetch_one(pool.get_ref())
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| {
             error!("failed to queue report generation for {}: {}", report_id, e);
             actix_web::error::ErrorInternalServerError("failed to queue report generation")
         })?;
+    tx.commit()
+        .await
+        .map_err(|_| actix_web::error::ErrorInternalServerError("failed to commit report task"))?;
 
     Ok(HttpResponse::Accepted().json(TaskResponse {
         task_id,
@@ -178,9 +193,20 @@ pub async fn generate_report_now(
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
+    use platform::middleware::RequirePermission;
     cfg.service(
         web::scope("/reports")
-            .route("", web::post().to(create_report))
-            .route("/{report_id}/generate", web::post().to(generate_report_now)),
+            .route(
+                "",
+                web::post()
+                    .to(create_report)
+                    .wrap(RequirePermission::new("analytics:write")),
+            )
+            .route(
+                "/{report_id}/generate",
+                web::post()
+                    .to(generate_report_now)
+                    .wrap(RequirePermission::new("analytics:write")),
+            ),
     );
 }

@@ -1,3 +1,4 @@
+#![allow(unused)]
 // src/handlers/support_triage_enhanced.rs
 use actix_web::{web, HttpMessage, HttpRequest, HttpResponse};
 use chrono::{DateTime, Utc};
@@ -38,10 +39,11 @@ impl SentimentAnalysisService {
         }
     }
 
-    pub async fn analyze_sentiment(&self, text: &str) -> Result<TriageSentimentAnalysis, AppError> {
-        // Check cache
-        let cache_key = format!("sentiment:{}", text);
-        let c_opt: Option<String> = self.cache.get(&cache_key).await;
+    pub async fn analyze_sentiment(&self, tenant_id: Uuid, text: &str) -> Result<TriageSentimentAnalysis, AppError> {
+        let _ = Self::extract_urgent_keywords(text);
+        // Tenant-scoped hashed cache key (prevents cross-tenant cache collision/poisoning)
+        let cache_key = format!("sentiment:{}", crate::webhook_auth::sha256_hex(text));
+        let c_opt: Option<String> = self.cache.get_scoped(tenant_id, &cache_key).await;
         if let Some(cached) = c_opt {
             if let Ok(analysis) = serde_json::from_str::<TriageSentimentAnalysis>(&cached) {
                 return Ok(analysis);
@@ -52,7 +54,7 @@ impl SentimentAnalysisService {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .build()
-            .map_err(|e| AppError::Internal)?;
+            .map_err(|e| { tracing::error!("Error: {}", e); AppError::Internal })?;
 
         let payload = json!({
             "text": text,
@@ -61,10 +63,10 @@ impl SentimentAnalysisService {
 
         let request = client.post(&format!("{}/analyze-sentiment", self.endpoint)).json(&payload);
         let response_result: Result<reqwest::Response, reqwest::Error> = request.send().await;
-        let response = response_result.map_err(|e| AppError::Internal)?;
+        let response = response_result.map_err(|e| { tracing::error!("Error: {}", e); AppError::Internal })?;
 
         let json_result: Result<serde_json::Value, reqwest::Error> = response.json().await;
-        let result = json_result.map_err(|e| AppError::Internal)?;
+        let result = json_result.map_err(|e| { tracing::error!("Error: {}", e); AppError::Internal })?;
 
         let sentiment_score: f64 = result["sentiment_score"]
             .as_f64()
@@ -107,7 +109,7 @@ impl SentimentAnalysisService {
 
         // Cache result
         if let Ok(json) = serde_json::to_string(&analysis) {
-            self.cache.set(&cache_key, &json, 3600).await;
+            self.cache.set_scoped(tenant_id, &cache_key, &json, 3600).await;
         }
 
         Ok(analysis)
@@ -217,13 +219,14 @@ impl SatisfactionScoreService {
 impl ClassificationService {
     pub fn new(endpoint: String) -> Self {
         Self {
-            model: Arc::new(RwLock::new(None)),
+            model: Arc::new(RwLock::new(HashMap::new())),
             cache: CacheService::new(),
             endpoint,
         }
     }
 
-    pub async fn load_model(&self, pool: &PgPool) -> Result<(), AppError> {
+    pub async fn load_tenant_model(&self, pool: &PgPool, tenant_id: Uuid) -> Result<ClassificationModel, AppError> {
+        let mut tx = crate::db::begin_rls_tx(pool, tenant_id).await?;
         let categories = sqlx::query_as::<_, TicketCategory>(
             r#"
             SELECT 
@@ -236,18 +239,22 @@ impl ClassificationService {
                 keywords,
                 sla_hours
             FROM support_categories
-            WHERE active = true
+            WHERE tenant_id = $1 AND active = true
+            LIMIT 500
             "#,
         )
-        .fetch_all(pool)
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
         .await
         .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        let _ = tx.commit().await;
 
         let mut embeddings = HashMap::new();
         for category in &categories {
             let text = format!("{} {} {}", category.name, category.description, category.keywords.join(" "));
-            let embedding = self.get_embedding(&text).await?;
-            embeddings.insert(category.id.clone(), embedding);
+            if let Ok(embedding) = self.get_embedding(tenant_id, &text).await {
+                embeddings.insert(category.id.clone(), embedding);
+            }
         }
 
         let model = ClassificationModel {
@@ -256,16 +263,19 @@ impl ClassificationService {
         };
 
         let mut guard = self.model.write().await;
-        *guard = Some(model);
+        guard.insert(tenant_id, model.clone());
+        info!(tenant_id = %tenant_id, count = model.categories.len(), "Loaded tenant-isolated classification model");
+        Ok(model)
+    }
 
-        info!("Classification model loaded with {} categories", guard.as_ref().unwrap().categories.len());
-
+    pub async fn load_model(&self, _pool: &PgPool) -> Result<(), AppError> {
+        // Lazy per-tenant loading prevents cross-tenant model leakage and non-fatal ML startup
         Ok(())
     }
 
-    async fn get_embedding(&self, text: &str) -> Result<Vec<f32>, AppError> {
-        let cache_key = format!("embedding:{}", text);
-        let c_opt: Option<String> = self.cache.get(&cache_key).await;
+    async fn get_embedding(&self, tenant_id: Uuid, text: &str) -> Result<Vec<f32>, AppError> {
+        let cache_key = format!("embedding:{}", crate::webhook_auth::sha256_hex(text));
+        let c_opt: Option<String> = self.cache.get_scoped(tenant_id, &cache_key).await;
         if let Some(cached) = c_opt {
             if let Ok(embedding) = serde_json::from_str(&cached) {
                 return Ok(embedding);
@@ -273,9 +283,9 @@ impl ClassificationService {
         }
 
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
+            .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e: reqwest::Error| AppError::Internal)?;
+            .map_err(|e: reqwest::Error| { tracing::error!("Reqwest Error: {}", e); AppError::Internal })?;
 
         let payload = json!({
             "text": text,
@@ -284,10 +294,10 @@ impl ClassificationService {
 
         let request = client.post(&format!("{}/embed", self.endpoint)).json(&payload);
         let response_result: Result<reqwest::Response, reqwest::Error> = request.send().await;
-        let response = response_result.map_err(|e| AppError::Internal)?;
+        let response = response_result.map_err(|e| { tracing::error!("Error: {}", e); AppError::Internal })?;
 
         let json_result: Result<serde_json::Value, reqwest::Error> = response.json().await;
-        let result = json_result.map_err(|e| AppError::Internal)?;
+        let result = json_result.map_err(|e| { tracing::error!("Error: {}", e); AppError::Internal })?;
 
         let embedding: Vec<f32> = result["embedding"]
             .as_array()
@@ -297,7 +307,7 @@ impl ClassificationService {
             .collect();
 
         if let Ok(json) = serde_json::to_string(&embedding) {
-            self.cache.set(&cache_key, &json, 3600).await;
+            self.cache.set_scoped(tenant_id, &cache_key, &json, 3600).await;
         }
 
         Ok(embedding)
@@ -305,17 +315,25 @@ impl ClassificationService {
 
     pub async fn classify_ticket(
         &self,
+        pool: &PgPool,
+        tenant_id: Uuid,
         ticket_body: &str,
     ) -> Result<(String, Vec<String>, f64), AppError> {
-        let model_guard: tokio::sync::RwLockReadGuard<'_, Option<ClassificationModel>> = self.model.read().await;
-        let model = model_guard.as_ref()
-            .ok_or_else(|| AppError::Internal)?;
+        let model = {
+            let guard = self.model.read().await;
+            guard.get(&tenant_id).cloned()
+        };
+        let model = match model {
+            Some(m) => m,
+            None => self.load_tenant_model(pool, tenant_id).await?,
+        };
 
-        let ticket_embedding: Vec<f32> = self.get_embedding(ticket_body).await?;
+        let ticket_embedding: Vec<f32> = self.get_embedding(tenant_id, ticket_body).await?;
 
         let mut best_category = None;
         let mut best_score = 0.0;
         let mut matched_keywords = Vec::new();
+        let body_lower = ticket_body.to_lowercase();
 
         for category in &model.categories {
             if let Some(cat_embedding) = model.embeddings.get(&category.id) {
@@ -326,11 +344,10 @@ impl ClassificationService {
                 if combined_score > best_score {
                     best_score = combined_score;
                     best_category = Some(category);
+                    matched_keywords.clear();
 
                     for keyword in &category.keywords {
-                        let keyword_str: &String = keyword;
-                        let kw_lower = keyword_str.to_lowercase();
-                        if ticket_body.to_lowercase().contains(&kw_lower) {
+                        if body_lower.contains(&keyword.to_lowercase()) {
                             matched_keywords.push(keyword.clone());
                         }
                     }
@@ -339,9 +356,9 @@ impl ClassificationService {
         }
 
         if let Some(category) = best_category {
-            let cache_key = format!("triage:{}", ticket_body);
+            let cache_key = format!("triage:{}", crate::webhook_auth::sha256_hex(ticket_body));
             if let Ok(json) = serde_json::to_string(&(category.id.clone(), matched_keywords.clone(), best_score)) {
-                self.cache.set(&cache_key, &json, 300).await;
+                self.cache.set_scoped(tenant_id, &cache_key, &json, 300).await;
             }
 
             return Ok((category.id.clone(), matched_keywords, best_score));
@@ -450,18 +467,18 @@ impl SupportTriageService {
             .and_then(|id| Uuid::parse_str(id).ok())
             .unwrap_or_else(Uuid::new_v4);
 
-        // 1. Analyze sentiment
+        // 1. Analyze sentiment (tenant-scoped)
         let sentiment_analysis = self.sentiment_service
-            .analyze_sentiment(&req.ticket_body)
+            .analyze_sentiment(tenant_id, &req.ticket_body)
             .await?;
 
-        // 2. Classify the ticket
+        // 2. Classify the ticket (per-tenant isolated model)
         let (category_id, matched_keywords, confidence): (String, Vec<String>, f64) = self.classifier
-            .classify_ticket(&req.ticket_body)
+            .classify_ticket(&self.pool, tenant_id, &req.ticket_body)
             .await?;
 
-        // 3. Get category details
-        let category = self.get_category_details(&category_id).await?;
+        // 3. Get category details (strictly filtered by tenant_id)
+        let category = self.get_category_details(tenant_id, &category_id).await?;
 
         // 4. Determine priority (now enhanced with sentiment)
         let priority: String = self.determine_priority_enhanced(
@@ -487,8 +504,9 @@ impl SupportTriageService {
         // 7. Get assigned team
         let assigned_team = category.assigned_team.clone();
 
-        // 8. Generate suggested response
+        // 8. Generate suggested response (strictly tenant-scoped templates)
         let suggested_response = self.generate_suggested_response_enhanced(
+            tenant_id,
             &category,
             &req.ticket_body,
             &matched_keywords,
@@ -559,7 +577,7 @@ impl SupportTriageService {
     async fn determine_priority_enhanced(
         &self,
         category: &TicketCategory,
-        req: &AiSupportTriageRequest,
+        __req: &AiSupportTriageRequest,
         confidence: f64,
         sentiment_analysis: &TriageSentimentAnalysis,
     ) -> Result<String, AppError> {
@@ -611,28 +629,37 @@ impl SupportTriageService {
 
     async fn generate_suggested_response_enhanced(
         &self,
+        tenant_id: Uuid,
         category: &TicketCategory,
-        ticket_body: &str,
+        _ticket_body: &str,
         keywords: &[String],
         sentiment_analysis: &TriageSentimentAnalysis,
         satisfaction_score: &SatisfactionScore,
     ) -> Result<String, AppError> {
         let mut response = String::new();
 
-        // Get template
-        let template = sqlx::query_scalar::<_, String>(
-            r#"
-            SELECT template_content
-            FROM support_response_templates
-            WHERE category_id = $1 AND active = true
-            ORDER BY priority DESC
-            LIMIT 1
-            "#,
-        )
-        .bind(Uuid::parse_str(&category.id).unwrap_or_else(|_| Uuid::new_v4()))
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        // Get tenant-scoped template
+        let template = if let Ok(cat_uuid) = Uuid::parse_str(&category.id) {
+            let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
+            let tpl = sqlx::query_scalar::<_, String>(
+                r#"
+                SELECT template_content
+                FROM support_response_templates
+                WHERE category_id = $1 AND tenant_id = $2 AND active = true
+                ORDER BY priority DESC
+                LIMIT 1
+                "#,
+            )
+            .bind(cat_uuid)
+            .bind(tenant_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e: sqlx::Error| AppError::Database(e))?;
+            let _ = tx.commit().await;
+            tpl
+        } else {
+            None
+        };
 
         // Personalize response based on sentiment
         let greeting = match sentiment_analysis.sentiment_type {
@@ -682,25 +709,33 @@ impl SupportTriageService {
     // Category Management
     // ========================================================================
 
-    async fn get_category_details(&self, category_id: &str) -> Result<TicketCategory, AppError> {
-        let row_opt: Option<sqlx::postgres::PgRow> = sqlx::query::<sqlx::Postgres>(r#"
-            SELECT 
-                id::text,
-                name,
-                description,
-                sub_categories,
-                assigned_team,
-                priority,
-                keywords,
-                sla_hours
-            FROM support_categories
-            WHERE id = $1 AND active = true
-            "#,
-        )
-        .bind(Uuid::parse_str(category_id).unwrap_or_else(|_| Uuid::new_v4()))
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e: sqlx::Error| AppError::Database(e))?;
+    async fn get_category_details(&self, tenant_id: Uuid, category_id: &str) -> Result<TicketCategory, AppError> {
+        let row_opt: Option<sqlx::postgres::PgRow> = if let Ok(cat_uuid) = Uuid::parse_str(category_id) {
+            let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
+            let row = sqlx::query::<sqlx::Postgres>(r#"
+                SELECT 
+                    id::text,
+                    name,
+                    description,
+                    sub_categories,
+                    assigned_team,
+                    priority,
+                    keywords,
+                    sla_hours
+                FROM support_categories
+                WHERE id = $1 AND tenant_id = $2 AND active = true
+                "#,
+            )
+            .bind(cat_uuid)
+            .bind(tenant_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e: sqlx::Error| AppError::Database(e))?;
+            let _ = tx.commit().await;
+            row
+        } else {
+            None
+        };
 
         if let Some(row) = row_opt {
             Ok(TicketCategory {
@@ -731,16 +766,18 @@ impl SupportTriageService {
         &self,
         tenant_id: Uuid,
         team: &str,
-        category_id: &str,
+        _category_id: &str,
     ) -> Result<Option<String>, AppError> {
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
         let row_opt: Option<sqlx::postgres::PgRow> = sqlx::query::<sqlx::Postgres>(r#"
             SELECT 
                 u.id::text,
                 u.full_name as name,
                 COUNT(t.id) as active_tickets
             FROM support_agents sa
-            JOIN users u ON u.id = sa.user_id
+            JOIN users u ON u.id = sa.user_id AND u.tenant_id = $1
             LEFT JOIN tickets t ON t.assigned_agent = u.id::text 
+                AND t.tenant_id = $1
                 AND t.status IN ('open', 'in_progress')
             WHERE sa.tenant_id = $1 
                 AND sa.team = $2
@@ -752,9 +789,10 @@ impl SupportTriageService {
         )
         .bind(tenant_id)
         .bind(team)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        let _ = tx.commit().await;
 
         if let Some(row) = row_opt {
             let agent_name: String = row.get::<String, &str>("name");
@@ -781,8 +819,7 @@ impl SupportTriageService {
         satisfaction_score: &SatisfactionScore,
         response: &AiSupportTriageResponse,
     ) -> Result<(), AppError> {
-        let mut tx: sqlx::Transaction<'_, sqlx::Postgres> = self.pool.begin().await
-            .map_err(|e: sqlx::Error| AppError::Database(e))?;
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
 
         // Insert triage result with sentiment & satisfaction
         let _ = sqlx::query::<sqlx::Postgres>(r#"
@@ -831,8 +868,8 @@ impl SupportTriageService {
         .execute(&mut *tx).await
         .map_err(|e: sqlx::Error| AppError::Database(e))?;
 
-        // Create/update ticket
-        let _ = sqlx::query::<sqlx::Postgres>(r#"
+        // Create/update ticket — WHERE tenant_id guard blocks cross-tenant overwrite via ticket_id!
+        let ticket_res = sqlx::query::<sqlx::Postgres>(r#"
             INSERT INTO tickets (
                 id,
                 tenant_id,
@@ -856,6 +893,7 @@ impl SupportTriageService {
                 sentiment_score = EXCLUDED.sentiment_score,
                 satisfaction_score = EXCLUDED.satisfaction_score,
                 updated_at = EXCLUDED.updated_at
+            WHERE tickets.tenant_id = EXCLUDED.tenant_id
             "#,
         )
         .bind(ticket_id)
@@ -874,6 +912,11 @@ impl SupportTriageService {
         .bind(Utc::now())
         .execute(&mut *tx).await
         .map_err(|e: sqlx::Error| AppError::Database(e))?;
+
+        if ticket_res.rows_affected() == 0 {
+            let _ = tx.rollback().await;
+            return Err(AppError::NotFound(format!("Ticket {} not found", ticket_id)));
+        }
 
         // Log the triage
         let _ = sqlx::query::<sqlx::Postgres>(r#"
@@ -930,10 +973,11 @@ impl SupportTriageService {
             processing_time_ms: response.processing_time_ms as i64,
         };
         
-        info!("Publishing ticket.routed event for ticket {}: {:?}", ticket_id, event);
+        info!(tenant_id = %tenant_id, ticket_id = %ticket_id, category = %event.category, "Publishing ticket.routed event");
         
-        let payload = serde_json::to_value(response).unwrap_or_default();
-        let mut tx = self.pool.begin().await.map_err(AppError::Database)?;
+        // Serialize TicketRoutedEvent (includes tenant_id!) rather than response
+        let payload = serde_json::to_value(&event).unwrap_or_default();
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
         
         platform::streams::insert_outbox_event(
             &mut tx,
@@ -955,22 +999,30 @@ impl SupportTriageService {
         response: &AiSupportTriageResponse,
     ) -> Result<(), AppError> {
         info!(
-            "Sending notification for ticket {}: team={}, priority={}, sentiment={:?}",
-            ticket_id, response.assigned_team, response.priority, response.sentiment_analysis.sentiment_type
+            tenant_id = %tenant_id,
+            ticket_id = %ticket_id,
+            team = %response.assigned_team,
+            priority = %response.priority,
+            "Sending support triage notification"
         );
 
         let notifications_url = std::env::var("NOTIFICATIONS_SERVICE_URL")
-            .unwrap_or_else(|_| "http://localhost:3010".to_string());
+            .unwrap_or_else(|_| "http://localhost:3009".to_string());
         
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(|_| AppError::Internal)?;
         
         let body = serde_json::json!({
+            "tenant_id": tenant_id,
             "event_type": "support.ticket_triaged",
             "channel": "in_app",
             "priority": "high",
             "subject": format!("Support ticket assigned: {}", response.category),
             "body": response.suggested_response.as_deref().unwrap_or("Your support request has been received and is being reviewed."),
             "payload": {
+                "tenant_id": tenant_id,
                 "ticket_id": ticket_id,
                 "category": response.category,
                 "assigned_team": response.assigned_team,
@@ -980,6 +1032,7 @@ impl SupportTriageService {
         
         match client
             .post(format!("{}/notifications", notifications_url))
+            .header("X-Tenant-Id", tenant_id.to_string())
             .json(&body)
             .send()
             .await
@@ -1025,6 +1078,7 @@ pub async fn get_triage_analytics(
         _ => 30,
     };
 
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id).await?;
     let analytics: Vec<sqlx::postgres::PgRow> = sqlx::query::<sqlx::Postgres>(r#"
         SELECT
             COUNT(*) as total_tickets,
@@ -1042,9 +1096,10 @@ pub async fn get_triage_analytics(
     )
     .bind(tenant_id)
     .bind(days as i32)
-    .fetch_all(pool.get_ref())
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e: sqlx::Error| AppError::Database(e))?;
+    let _ = tx.commit().await;
 
     let mut category_dist = HashMap::new();
     let mut sentiment_dist = HashMap::new();
@@ -1080,19 +1135,19 @@ pub async fn get_triage_analytics(
         }
 
         if let Some(avg) = row.get::<Option<f64>, &str>("avg_sentiment") {
-            sum_sentiment += avg;
+            sum_sentiment += avg * (count_val as f64);
         }
         if let Some(avg) = row.get::<Option<f64>, &str>("avg_satisfaction") {
-            sum_satisfaction += avg;
+            sum_satisfaction += avg * (count_val as f64);
         }
-        count += 1;
+        count += count_val;
     }
 
     let analytics_response = TriageAnalyticsResponse {
         period: format!("{}_days", days),
         total_tickets,
-        avg_sentiment_score: if count > 0 { sum_sentiment / count as f64 } else { 0.0 },
-        avg_satisfaction_score: if count > 0 { sum_satisfaction / count as f64 } else { 0.0 },
+        avg_sentiment_score: if total_tickets > 0 { sum_sentiment / total_tickets as f64 } else { 0.0 },
+        avg_satisfaction_score: if total_tickets > 0 { sum_satisfaction / total_tickets as f64 } else { 0.0 },
         category_distribution: category_dist,
         sentiment_distribution: sentiment_dist,
         satisfaction_distribution: satisfaction_dist,
@@ -1144,6 +1199,7 @@ pub async fn create_support_category(
     let tenant_id = tenant_ctx.tenant_id;
     let category_id = Uuid::new_v4();
 
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id).await?;
     let _ = sqlx::query::<sqlx::Postgres>(r#"
         INSERT INTO support_categories (
             id, tenant_id, name, description, sub_categories, assigned_team, priority, keywords, sla_hours, active
@@ -1154,14 +1210,15 @@ pub async fn create_support_category(
     .bind(tenant_id)
     .bind(&req.name)
     .bind(&req.description)
-    .bind(serde_json::to_value(&req.sub_categories).unwrap_or_default())
+    .bind(&req.sub_categories)
     .bind(&req.assigned_team)
     .bind(&req.priority)
-    .bind(serde_json::to_value(&req.keywords).unwrap_or_default())
+    .bind(&req.keywords)
     .bind(req.sla_hours)
-    .execute(pool.get_ref())
+    .execute(&mut *tx)
     .await
     .map_err(|e: sqlx::Error| AppError::Database(e))?;
+    tx.commit().await.map_err(AppError::Database)?;
 
     info!("Support category created: {} for tenant {}", req.name, tenant_id);
 
@@ -1186,21 +1243,23 @@ pub async fn list_support_categories(
     pool: web::Data<PgPool>,
     tenant_ctx: web::ReqData<TenantContext>,
 ) -> Result<HttpResponse, AppError> {
-    let tenant_id = tenant_ctx.tenant_id;
+            let tenant_id = tenant_ctx.tenant_id;
 
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id).await?;
     let categories = sqlx::query_as::<_, TicketCategory>(
         r#"
         SELECT 
             id::text, name, description, sub_categories, assigned_team, priority, keywords, sla_hours
         FROM support_categories
-        WHERE (tenant_id = $1 OR tenant_id = '00000000-0000-0000-0000-000000000000') AND active = true
+        WHERE tenant_id = $1 AND active = true
         ORDER BY name
         "#,
     )
     .bind(tenant_id)
-    .fetch_all(pool.get_ref())
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e: sqlx::Error| AppError::Database(e))?;
+    let _ = tx.commit().await;
 
     Ok(HttpResponse::Ok().json(categories))
 }
@@ -1212,13 +1271,19 @@ pub async fn list_support_categories(
     responses((status = 200, description = "Webhook processed successfully"))
 )]
 pub async fn triage_webhook(
-    req: web::Json<serde_json::Value>,
+    http_req: HttpRequest,
+    raw_body: web::Bytes,
     service: web::Data<SupportTriageService>,
     db: web::Data<PgPool>,
     redis_client: web::Data<redis::Client>,
     tenant_ctx: web::ReqData<TenantContext>,
 ) -> Result<HttpResponse, AppError> {
     let tenant_id = tenant_ctx.tenant_id;
+    crate::webhook_auth::verify_tenant_webhook(&http_req, &raw_body, db.get_ref(), tenant_id)
+        .await?;
+    let req: serde_json::Value = serde_json::from_slice(&raw_body)
+        .map_err(|_| AppError::BadRequest("Invalid JSON payload".to_string()))?;
+    tracing::info!(tenant_id = %tenant_id, "Received verified support triage webhook");
 
     let ticket_body = req["ticket_body"].as_str()
         .ok_or_else(|| AppError::BadRequest("Missing ticket_body".to_string()))?;
@@ -1254,11 +1319,23 @@ pub async fn triage_webhook(
         "created_at": Utc::now(),
     });
 
+    if let Ok(mut tx) = crate::db::begin_rls_tx(db.get_ref(), tenant_id).await {
+        crate::db::sync_central_event(
+            &mut tx,
+            tenant_id,
+            platform::contracts::events::event_types::SUPPORT_TICKET_CREATED,
+            event_payload.clone(),
+        )
+        .await;
+        let _ = tx.commit().await;
+    }
+
     if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+        let stream_key = format!("tenant:{}:stream:support.ticket_created", tenant_id);
         let payload = serde_json::to_string(&event_payload).unwrap_or_default();
         let _: redis::RedisResult<redis::Value> = redis::AsyncCommands::xadd(
             &mut conn,
-            "support.ticket_created",
+            &stream_key,
             "*",
             &[("data", payload)],
         ).await;
@@ -1282,7 +1359,7 @@ pub async fn triage_webhook(
 // Initialization
 // ============================================================================
 
-pub async fn initialize_support_service(pool: &PgPool) -> Result<(), AppError> {
+pub async fn initialize_support_service(pool: &PgPool) -> Result<SupportTriageService, AppError> {
     run_migrations(pool).await?;
 
     let ml_endpoint = std::env::var("ML_ENDPOINT")
@@ -1300,7 +1377,7 @@ pub async fn initialize_support_service(pool: &PgPool) -> Result<(), AppError> {
     service.initialize().await?;
 
     info!("Enhanced support triage service initialized successfully");
-    Ok(())
+    Ok(service)
 }
 
 // ============================================================================
@@ -1308,7 +1385,9 @@ pub async fn initialize_support_service(pool: &PgPool) -> Result<(), AppError> {
 // ============================================================================
 
 pub async fn run_migrations(pool: &PgPool) -> Result<(), AppError> {
-    sqlx::migrate!("./migrations")
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator
         .run(pool)
         .await
         .map_err(|e| {
@@ -1353,3 +1432,15 @@ mod tests {
         );
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+

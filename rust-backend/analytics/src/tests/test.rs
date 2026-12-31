@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::models::{AnalyticsEvent, Event};
     use chrono::Utc;
     use uuid::Uuid;

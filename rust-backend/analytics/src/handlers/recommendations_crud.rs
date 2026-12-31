@@ -227,14 +227,14 @@ fn validate_json_object(field: &str, value: &Option<Value>) -> Result<(), AppErr
 /// Create a new recommendation configuration.
 #[utoipa::path(
     post,
-    path = "/api/v1/recommendation-configs",
+    path = "/api/v1/ai/recommendations",
     request_body = CreateRecommendationConfigRequest,
     responses(
         (status = 201, description = "Created", body = RecommendationConfig),
         (status = 400, description = "Validation error"),
         (status = 409, description = "Duplicate name"),
     ),
-    tag = "recommendation-configs"
+    tag = "recommendation"
 )]
 pub async fn create_recommendation_config(
     req: web::Json<CreateRecommendationConfigRequest>,
@@ -250,6 +250,8 @@ pub async fn create_recommendation_config(
     validate_json_object("metadata", &req.metadata)?;
 
     let tenant_id = tenant_ctx.tenant_id;
+
+    let mut __rls_tx = crate::db::begin_rls_tx(db.get_ref(), tenant_id).await?;
     let config_id = Uuid::new_v4();
 
     let record = sqlx::query_as::<_, RecommendationConfig>(
@@ -270,17 +272,18 @@ pub async fn create_recommendation_config(
     .bind(&req.algorithm)
     .bind(&req.target_audience)
     .bind(&req.metadata)
-    .fetch_one(db.get_ref())
+    .fetch_one(&mut *__rls_tx)
     .await
     .map_err(map_db_error)?;
 
+    __rls_tx.commit().await.map_err(AppError::Database)?;
     Ok(HttpResponse::Created().json(record))
 }
 
 /// List recommendation configurations with pagination and filtering.
 #[utoipa::path(
     get,
-    path = "/api/v1/recommendation-configs",
+    path = "/api/v1/ai/recommendations",
     params(
         ("page" = Option<i64>, Query, description = "Page (1-indexed)"),
         ("page_size" = Option<i64>, Query, description = "Items per page (max 100)"),
@@ -293,7 +296,7 @@ pub async fn create_recommendation_config(
     responses(
         (status = 200, description = "OK", body = PaginatedResponse<RecommendationConfig>),
     ),
-    tag = "recommendation-configs"
+    tag = "recommendation"
 )]
 pub async fn list_recommendation_configs(
     query: web::Query<ListRecommendationConfigsQuery>,
@@ -301,6 +304,7 @@ pub async fn list_recommendation_configs(
     tenant_ctx: web::ReqData<TenantContext>,
 ) -> Result<impl Responder, AppError> {
     let tenant_id = tenant_ctx.tenant_id;
+    let mut __rls_tx = crate::db::begin_rls_tx(db.get_ref(), tenant_id).await?;
     let (page, page_size, offset) = normalize_pagination_safe(query.page, query.page_size)?;
     let (sort_col, sort_ord) = validate_sort(&query.sort_by, &query.sort_order)?;
 
@@ -345,7 +349,7 @@ pub async fn list_recommendation_configs(
         .bind(&search_pattern)
         .bind(page_size)
         .bind(offset)
-        .fetch_all(db.get_ref())
+        .fetch_all(&mut *__rls_tx)
         .await
         .map_err(map_db_error)?;
 
@@ -354,7 +358,7 @@ pub async fn list_recommendation_configs(
         .bind(&query.status)
         .bind(&query.algorithm)
         .bind(&search_pattern)
-        .fetch_one(db.get_ref())
+        .fetch_one(&mut *__rls_tx)
         .await
         .map_err(map_db_error)?;
 
@@ -364,6 +368,7 @@ pub async fn list_recommendation_configs(
         0
     };
 
+    __rls_tx.commit().await.map_err(AppError::Database)?;
     Ok(HttpResponse::Ok().json(PaginatedResponse {
         items: records,
         total,
@@ -376,12 +381,12 @@ pub async fn list_recommendation_configs(
 /// Fetch a single recommendation configuration by ID.
 #[utoipa::path(
     get,
-    path = "/api/v1/recommendation-configs/{id}",
+    path = "/api/v1/ai/recommendations/{id}",
     responses(
         (status = 200, description = "OK", body = RecommendationConfig),
         (status = 404, description = "Not found"),
     ),
-    tag = "recommendation-configs"
+    tag = "recommendation"
 )]
 pub async fn get_recommendation_config(
     path: web::Path<Uuid>,
@@ -390,15 +395,17 @@ pub async fn get_recommendation_config(
 ) -> Result<impl Responder, AppError> {
     let id = path.into_inner();
     let tenant_id = tenant_ctx.tenant_id;
+    let mut __rls_tx = crate::db::begin_rls_tx(db.get_ref(), tenant_id).await?;
 
     let record = sqlx::query_as::<_, RecommendationConfig>(
         "SELECT * FROM ai_recommendation_configs WHERE id = $1 AND tenant_id = $2",
     )
     .bind(id)
     .bind(tenant_id)
-    .fetch_optional(db.get_ref())
+    .fetch_optional(&mut *__rls_tx)
     .await
     .map_err(map_db_error)?;
+    __rls_tx.commit().await.map_err(AppError::Database)?;
 
     record
         .map(|c| HttpResponse::Ok().json(c))
@@ -408,14 +415,14 @@ pub async fn get_recommendation_config(
 /// Update a recommendation configuration.
 #[utoipa::path(
     patch,
-    path = "/api/v1/recommendation-configs/{id}",
+    path = "/api/v1/ai/recommendations/{id}",
     request_body = UpdateRecommendationConfigRequest,
     responses(
         (status = 200, description = "OK", body = RecommendationConfig),
         (status = 400, description = "Validation error"),
         (status = 404, description = "Not found"),
     ),
-    tag = "recommendation-configs"
+    tag = "recommendation"
 )]
 pub async fn update_recommendation_config(
     path: web::Path<Uuid>,
@@ -440,6 +447,7 @@ pub async fn update_recommendation_config(
     validate_json_object("metadata", &req.metadata)?;
 
     let name = req.name.as_ref().map(|s| s.trim().to_string());
+    let mut __rls_tx = crate::db::begin_rls_tx(db.get_ref(), tenant_id).await?;
 
     let record = sqlx::query_as::<_, RecommendationConfig>(
         r#"
@@ -462,9 +470,10 @@ pub async fn update_recommendation_config(
     .bind(&req.metadata)
     .bind(id)
     .bind(tenant_id)
-    .fetch_optional(db.get_ref())
+    .fetch_optional(&mut *__rls_tx)
     .await
     .map_err(map_db_error)?;
+    __rls_tx.commit().await.map_err(AppError::Database)?;
 
     record
         .map(|c| HttpResponse::Ok().json(c))
@@ -474,12 +483,12 @@ pub async fn update_recommendation_config(
 /// Delete a recommendation configuration.
 #[utoipa::path(
     delete,
-    path = "/api/v1/recommendation-configs/{id}",
+    path = "/api/v1/ai/recommendations/{id}",
     responses(
         (status = 200, description = "Deleted", body = DeleteResponse),
         (status = 404, description = "Not found"),
     ),
-    tag = "recommendation-configs"
+    tag = "recommendation"
 )]
 pub async fn delete_recommendation_config(
     path: web::Path<Uuid>,
@@ -488,13 +497,14 @@ pub async fn delete_recommendation_config(
 ) -> Result<impl Responder, AppError> {
     let id = path.into_inner();
     let tenant_id = tenant_ctx.tenant_id;
+    let mut __rls_tx = crate::db::begin_rls_tx(db.get_ref(), tenant_id).await?;
 
     let result = sqlx::query(
         "DELETE FROM ai_recommendation_configs WHERE id = $1 AND tenant_id = $2",
     )
     .bind(id)
     .bind(tenant_id)
-    .execute(db.get_ref())
+    .execute(&mut *__rls_tx)
     .await
     .map_err(map_db_error)?;
 
@@ -502,6 +512,7 @@ pub async fn delete_recommendation_config(
         return Err(AppError::NotFound("Recommendation config not found".to_string()));
     }
 
+    __rls_tx.commit().await.map_err(AppError::Database)?;
     Ok(HttpResponse::Ok().json(DeleteResponse { id, deleted: true }))
 }
 

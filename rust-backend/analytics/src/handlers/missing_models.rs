@@ -1,3 +1,6 @@
+use sqlx::FromRow;
+use rust_decimal::Decimal;
+use serde_json::Value;
 use std::sync::Arc;
 use uuid::Uuid;
 use chrono::{DateTime, Utc};
@@ -963,7 +966,7 @@ pub struct TicketRoutingParams {
 #[derive(Clone)]
 
 pub struct ClassificationService {
-    pub model: Arc<tokio::sync::RwLock<Option<ClassificationModel>>>,
+    pub model: Arc<tokio::sync::RwLock<std::collections::HashMap<uuid::Uuid, ClassificationModel>>>,
     pub cache: crate::cache::CacheService,
     pub endpoint: String,
 }
@@ -1118,89 +1121,139 @@ pub struct CategoryCreatedResponse {
     pub message: String,
 }
 
-// ============================================================================
-// RFQ (Request for Quotation) — Request/Response DTOs
-// All structs used by rfq_handlers.rs. Must carry sqlx::FromRow for DB types.
-// ============================================================================
 
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ScoreLeadRequest {
+    /// The company's domain name (e.g. "acmecorp.com"). Used as the
+    /// durable identifier for the lead across sessions.
+    pub company_domain: String,
+
+    /// Number of product-page views this session / rolling window.
+    /// Passed by the frontend via the TypeScript SDK.
+    pub recent_page_views: u32,
+
+    /// Optional: explicit company size signal (e.g. "enterprise", "smb").
+    pub company_size: Option<String>,
+
+    /// Optional: industry vertical, used for segment multipliers.
+    pub industry: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScoreLeadResponse {
+    /// Normalised 0–100 lead quality score.
+    pub lead_score: f64,
+
+    /// Predicted probability (0.0–1.0) that this lead converts.
+    pub conversion_probability: f64,
+
+    /// Actionable sales recommendation.
+    pub recommendation: String,
+
+    /// Individual factor breakdown for sales-rep transparency.
+    pub scoring_factors: ScoringFactors,
+
+    /// UTC timestamp of when the score was calculated.
+    pub scored_at: chrono::DateTime<Utc>,
+
+    /// Indicates whether the response came from the score cache.
+    pub cached: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScoringFactors {
+    pub page_view_score: f64,
+    pub recency_score: f64,
+    pub company_size_score: f64,
+    pub industry_fit_score: f64,
+    pub historical_engagement_score: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DynamicPricingRequest {
+    pub product_id: Uuid,
+    pub buyer_context_id: Option<Uuid>,
+    #[serde(default)]
+    pub bypass_cache: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DynamicPricingResponse {
+    pub recommended_price: String, // Decimal as string for JSON precision
+    pub confidence: f64,
+    pub margin_impact: f64,
+    pub model_version: String,
+    pub recommendation_id: Uuid,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct AiPricingRecommendation {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub product_id: Uuid,
+    pub recommended_price: Decimal,
+    pub confidence: f64,
+    pub margin_impact: f64,
+    pub model_version: String,
+    pub created_at: DateTime<Utc>,
+}
+
+// ── RFQ Structs ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateRfqRequest {
+    pub title: String,
+    pub description: Option<String>,
+    pub due_date: Option<DateTime<Utc>>,
+    pub line_items: Vec<CreateRfqLineItemRequest>,
+    pub metadata: Option<serde_json::Value>,
+    // Extended fields used by rfq_handlers
     pub account_id: Option<Uuid>,
+    pub currency: Option<String>,
     pub target_date: Option<DateTime<Utc>>,
     pub required_delivery_date: Option<DateTime<Utc>>,
-    pub line_items: Vec<CreateRfqLineItemRequest>,
-    pub currency: String,
     pub shipping_address: Option<serde_json::Value>,
     pub billing_address: Option<serde_json::Value>,
     pub payment_terms: Option<String>,
     pub delivery_terms: Option<String>,
     pub notes: Option<String>,
-    pub metadata: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateRfqLineItemRequest {
     pub product_id: Option<Uuid>,
     pub sku: Option<String>,
-    pub name: String,
-    pub description: Option<String>,
-    pub quantity: i32,
-    pub unit_price_cents: i64,
-    pub tax_rate: Option<f64>,
+    pub name: Option<String>,
+    pub description: String,
+    pub quantity: f64,
+    pub unit: Option<String>,
+    pub target_price: Option<Decimal>,
+    pub unit_price_cents: Option<i64>,
     pub discount_percentage: Option<f64>,
+    pub tax_rate: Option<f64>,
     pub metadata: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateRfqRequest {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub due_date: Option<DateTime<Utc>>,
+    pub metadata: Option<serde_json::Value>,
+    // Extended fields used by rfq_handlers
     pub account_id: Option<Uuid>,
     pub target_date: Option<DateTime<Utc>>,
     pub notes: Option<String>,
     pub payment_terms: Option<String>,
     pub delivery_terms: Option<String>,
-    pub metadata: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SubmitReasonRequest {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct RfqListQuery {
-    pub account_id: Option<Uuid>,
-    pub status: Option<String>,
-    pub from_date: Option<DateTime<Utc>>,
-    pub to_date: Option<DateTime<Utc>>,
-    pub limit: Option<i64>,
-    pub offset: Option<i64>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct CreateQuoteRequest {
-    pub vendor_id: Option<Uuid>,
-    pub valid_until: Option<DateTime<Utc>>,
-    pub payment_terms: Option<String>,
-    pub delivery_date: Option<DateTime<Utc>>,
-    pub notes: Option<String>,
-    pub items: Vec<CreateQuoteItemRequest>,
-    pub metadata: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct CreateQuoteItemRequest {
-    pub rfq_line_item_id: Option<Uuid>,
-    pub product_id: Option<Uuid>,
-    pub sku: Option<String>,
-    pub name: String,
-    pub quantity: i32,
-    pub unit_price_cents: i64,
-    pub tax_rate: Option<f64>,
-    pub discount_percentage: Option<f64>,
-}
-
-// DB row types: must derive sqlx::FromRow for query_as::<_, T>() to work
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct RfqRequest {
     pub id: Uuid,
     pub tenant_id: Uuid,
@@ -1223,27 +1276,72 @@ pub struct RfqRequest {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct RfqLineItem {
     pub id: Uuid,
     pub rfq_id: Uuid,
-    pub tenant_id: Uuid,
-    pub product_id: Option<Uuid>,
-    pub sku: Option<String>,
-    pub name: String,
-    pub description: Option<String>,
-    pub quantity: i32,
-    pub unit_price_cents: i64,
-    pub tax_rate: f64,
-    pub tax_amount_cents: i64,
-    pub discount_percentage: f64,
-    pub discount_amount_cents: i64,
-    pub total_cents: i64,
-    pub metadata: Option<serde_json::Value>,
+    pub description: String,
+    pub quantity: f64,
+    pub unit: Option<String>,
+    pub target_price: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RfqListQuery {
+    pub page: Option<i64>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub status: Option<String>,
+    pub account_id: Option<Uuid>,
+    pub from_date: Option<DateTime<Utc>>,
+    pub to_date: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+pub struct RfqAuditLog {
+    pub id: Uuid,
+    pub rfq_id: Uuid,
+    pub tenant_id: Option<Uuid>,
+    pub action: String,
+    pub from_status: Option<String>,
+    pub to_status: Option<String>,
+    pub user_id: Option<Uuid>,
+    pub changes: Option<serde_json::Value>,
+    pub reason: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+// ── Quote Structs ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateQuoteRequest {
+    pub rfq_id: Option<Uuid>,
+    pub vendor_id: Option<Uuid>,
+    pub valid_until: Option<DateTime<Utc>>,
+    pub delivery_date: Option<DateTime<Utc>>,
+    pub payment_terms: Option<String>,
+    pub items: Option<Vec<CreateQuoteItemRequest>>,
+    pub line_items: Vec<CreateQuoteItemRequest>,
+    pub notes: Option<String>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateQuoteItemRequest {
+    pub rfq_line_item_id: Option<Uuid>,
+    pub product_id: Option<Uuid>,
+    pub sku: Option<String>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub quantity: f64,
+    pub unit_price: Decimal,
+    pub unit_price_cents: i64,
+    pub tax_rate: Option<f64>,
+    pub discount_percentage: Option<f64>,
+    pub currency: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct RfqQuote {
     pub id: Uuid,
     pub rfq_id: Uuid,
@@ -1255,6 +1353,7 @@ pub struct RfqQuote {
     pub currency: String,
     pub valid_until: Option<DateTime<Utc>>,
     pub payment_terms: Option<String>,
+    pub delivery_terms: Option<String>,
     pub delivery_date: Option<DateTime<Utc>>,
     pub notes: Option<String>,
     pub metadata: Option<serde_json::Value>,
@@ -1262,99 +1361,37 @@ pub struct RfqQuote {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct RfqQuoteItem {
     pub id: Uuid,
     pub quote_id: Uuid,
-    pub rfq_line_item_id: Option<Uuid>,
-    pub product_id: Option<Uuid>,
-    pub sku: Option<String>,
-    pub name: String,
-    pub quantity: i32,
-    pub unit_price_cents: i64,
-    pub tax_rate: f64,
-    pub tax_amount_cents: i64,
-    pub discount_percentage: f64,
-    pub discount_amount_cents: i64,
-    pub total_cents: i64,
-    pub created_at: DateTime<Utc>,
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: Decimal,
+    pub currency: Option<String>,
 }
 
-// Bug 3 fix: RfqAuditLog must derive sqlx::FromRow for query_as to compile
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
-pub struct RfqAuditLog {
-    pub id: Uuid,
-    pub rfq_id: Uuid,
-    pub action: String,
-    pub from_status: Option<String>,
-    pub to_status: Option<String>,
-    pub user_id: Option<Uuid>,
-    pub changes: Option<serde_json::Value>,
-    pub reason: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
+// ── Procurement / PO Structs ──────────────────────────────────────────────────
 
-// ============================================================================
-// Procurement / AI PO Generation Structs
-// ============================================================================
-
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GeneratePosRequest {
-    pub supplier_id: Uuid,
-    pub urgency: String,
-    pub product_ids: Option<Vec<Uuid>>,
-    pub notes: Option<String>,
+    pub supplier_ids: Option<Vec<Uuid>>,
+    pub supplier_id: Option<Uuid>,
+    pub urgency: Option<String>,
+    pub threshold_days: Option<i32>,
+    pub auto_approve_under: Option<Decimal>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GeneratePosResponse {
-    pub po_id: Uuid,
-    pub status: String,
-    pub line_items: i32,
-    pub total_estimated_cost_cents: i64,
-    pub supplier_id: Uuid,
-    pub urgency: String,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, ToSchema)]
-pub struct AiGeneratedPo {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub supplier_id: Uuid,
-    pub total_estimated_cost: f64,
-    pub status: String,
-    pub urgency: String,
-    pub line_items: i32,
-    pub external_po_ref: Option<String>,
-    pub notes: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-// ============================================================================
-// Semantic Search Structs (used by ai_semantic_search in mod.rs)
-// ============================================================================
-
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct SemanticSearchRequest {
-    pub query: String,
-    pub limit: Option<i32>,
-    pub filters: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct SemanticSearchResult {
-    pub product_id: String,
-    pub sku: String,
-    pub score: f64,
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
-pub struct SemanticSearchResponse {
-    pub results: Vec<SemanticSearchResult>,
-    pub query: String,
-    pub total: usize,
-    pub latency_ms: u64,
+    pub generated: usize,
+    pub skipped: usize,
+    pub po_ids: Vec<Uuid>,
+    pub po_id: Option<Uuid>,
+    pub status: Option<String>,
+    pub line_items: Option<i64>,
+    pub total_estimated_cost_cents: Option<i64>,
+    pub supplier_id: Option<Uuid>,
+    pub urgency: Option<String>,
+    pub created_at: Option<DateTime<Utc>>,
 }

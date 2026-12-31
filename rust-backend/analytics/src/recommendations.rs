@@ -156,9 +156,12 @@ impl MLModelService {
         entity_ids: &[Uuid],
         tenant_id: Uuid,
     ) -> Result<Vec<(Uuid, Vec<f32>)>, RecommendationError> {
-        let cache_key = format!("embeddings:{}_{}_{}", tenant_id, entity_type, entity_ids.len());
+        let mut sorted_ids: Vec<String> = entity_ids.iter().map(|u| u.to_string()).collect();
+        sorted_ids.sort();
+        let ids_hash = crate::webhook_auth::sha256_hex(&sorted_ids.join(","));
+        let cache_key = format!("embeddings:{}:{}", entity_type, ids_hash);
         
-        if let Some(cached) = self.cache.get(&cache_key).await {
+        if let Some(cached) = self.cache.get_scoped(tenant_id, &cache_key).await {
             return serde_json::from_str(&cached)
                 .map_err(|e| RecommendationError::General(format!("Cache deserialization: {}", e)));
         }
@@ -181,9 +184,9 @@ impl MLModelService {
             .await
             .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
 
-        // Cache for 5 minutes
+        // Cache for 5 minutes (tenant-scoped)
         if let Ok(json) = serde_json::to_string(&embeddings) {
-            self.cache.set(&cache_key, &json, 300).await;
+            self.cache.set_scoped(tenant_id, &cache_key, &json, 300).await;
         }
 
         Ok(embeddings)
@@ -224,9 +227,12 @@ impl MLModelService {
         tenant_id: Uuid,
         algorithm: RecommendationAlgorithm,
     ) -> Result<Vec<(Uuid, f64)>, RecommendationError> {
-        let cache_key = format!("similarity:{}_{}_{}_{:?}", tenant_id, source_id, target_ids.len(), algorithm);
+        let mut sorted_targets: Vec<String> = target_ids.iter().map(|u| u.to_string()).collect();
+        sorted_targets.sort();
+        let targets_hash = crate::webhook_auth::sha256_hex(&sorted_targets.join(","));
+        let cache_key = format!("similarity:{}:{}:{:?}", source_id, targets_hash, algorithm);
         
-        if let Some(cached) = self.cache.get(&cache_key).await {
+        if let Some(cached) = self.cache.get_scoped(tenant_id, &cache_key).await {
             return serde_json::from_str(&cached)
                 .map_err(|e| RecommendationError::General(format!("Cache deserialization: {}", e)));
         }
@@ -251,7 +257,7 @@ impl MLModelService {
             .map_err(|e| RecommendationError::ExternalService(e.to_string()))?;
 
         if let Ok(json) = serde_json::to_string(&similarities) {
-            self.cache.set(&cache_key, &json, 600).await; // 10 minutes
+            self.cache.set_scoped(tenant_id, &cache_key, &json, 600).await; // 10 minutes
         }
 
         Ok(similarities)
@@ -290,10 +296,11 @@ impl RecommendationService {
         let text = format!("{} {} {}", product_name, product_description, category);
         
         let embeddings = self.ml_service.get_text_embedding(&text).await
-            .map_err(|e| platform::errors::AppError::Internal)?;
+            .map_err(|e| { tracing::error!("Error: {}", e); platform::errors::AppError::Internal })?;
         
         let vec_str = serde_json::to_string(&embeddings).unwrap_or_else(|_| "[]".to_string());
         
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await?;
         sqlx::query(
             r#"
             INSERT INTO product_ml_features (product_id, tenant_id, feature_vector, updated_at)
@@ -305,9 +312,10 @@ impl RecommendationService {
         .bind(product_id)
         .bind(tenant_id)
         .bind(&vec_str)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(platform::errors::AppError::Database)?;
+        tx.commit().await.map_err(platform::errors::AppError::Database)?;
         
         tracing::info!(product_id = %product_id, "Product embedding synced");
         Ok(())
@@ -323,8 +331,8 @@ impl RecommendationService {
         let buyer_id = query.buyer_id.ok_or_else(|| {
             RecommendationError::Validation("buyer_id required for collaborative filtering".to_string())
         })?;
-        let limit = query.limit.unwrap_or(20);
-        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(20).clamp(1, 100);
+        let offset = query.offset.unwrap_or(0).max(0);
 
         let has_features: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM user_ml_features WHERE tenant_id = $1 AND user_id = $2)",
@@ -361,11 +369,11 @@ impl RecommendationService {
                     COUNT(DISTINCT su.user_id) as user_count,
                     AVG(pi.engagement_score) as avg_score
                 FROM similar_users su
-                JOIN product_interactions pi ON pi.user_id = su.user_id
+                JOIN product_interactions pi ON pi.user_id = su.user_id AND pi.tenant_id = $1
                 JOIN products p ON p.id = pi.product_id AND p.tenant_id = $1
                 WHERE pi.product_id NOT IN (
                     SELECT product_id FROM product_interactions
-                    WHERE user_id = $2 AND engagement_score > 0.5
+                    WHERE tenant_id = $1 AND user_id = $2 AND engagement_score > 0.5
                 )
                 GROUP BY pi.product_id, p.category_id
             )
@@ -404,22 +412,22 @@ impl RecommendationService {
         tenant_id: Uuid,
         query: &RecommendationQuery,
     ) -> Result<Vec<RecommendationItem>, RecommendationError> {
-        let limit = query.limit.unwrap_or(20);
-        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(20).clamp(1, 100);
+        let offset = query.offset.unwrap_or(0).max(0);
 
         let items = sqlx::query_as::<_, RecommendationItem>(
             r#"
             WITH recent AS (
                 SELECT p.id as product_id, p.category_id, COUNT(*) as recent_count
                 FROM products p
-                JOIN product_interactions pi ON pi.product_id = p.id
+                JOIN product_interactions pi ON pi.product_id = p.id AND pi.tenant_id = $1
                 WHERE p.tenant_id = $1 AND pi.created_at > NOW() - INTERVAL '7 days'
                 GROUP BY p.id, p.category_id
             ),
             previous AS (
                 SELECT p.id as product_id, COUNT(*) as previous_count
                 FROM products p
-                JOIN product_interactions pi ON pi.product_id = p.id
+                JOIN product_interactions pi ON pi.product_id = p.id AND pi.tenant_id = $1
                 WHERE p.tenant_id = $1
                     AND pi.created_at > NOW() - INTERVAL '14 days'
                     AND pi.created_at <= NOW() - INTERVAL '7 days'
@@ -461,23 +469,38 @@ impl RecommendationService {
         tenant_id: Uuid,
         query: &RecommendationQuery,
     ) -> Result<Vec<RecommendationItem>, RecommendationError> {
-        let collaborative = self.collaborative_filtering(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        let limit = query.limit.unwrap_or(20).clamp(1, 100);
+        let offset = query.offset.unwrap_or(0).max(0);
+        // Fetch top candidates from offset=0 in each sub-algorithm to avoid double-offset pagination loss
+        let candidate_limit = (offset.saturating_add(limit)).clamp(limit, 100);
+        let candidate_query = RecommendationQuery {
+            buyer_id: query.buyer_id,
+            category_id: query.category_id,
+            product_id: query.product_id,
+            limit: Some(candidate_limit),
+            offset: Some(0),
+            algorithm: query.algorithm.clone(),
+            exclude_seen: query.exclude_seen,
+        };
+
+        let collaborative = self.collaborative_filtering(tx, tenant_id, &candidate_query).await.unwrap_or_else(|e| {
             warn!("collaborative_filtering failed in hybrid ensemble: {e}");
             Vec::new()
         });
-        let content = self.content_based(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        let content = self.content_based(tx, tenant_id, &candidate_query).await.unwrap_or_else(|e| {
             warn!("content_based failed in hybrid ensemble: {e}");
             Vec::new()
         });
-        let popularity = self.popularity_recommendations(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        let popularity = self.popularity_recommendations(tx, tenant_id, &candidate_query).await.unwrap_or_else(|e| {
             warn!("popularity_recommendations failed in hybrid ensemble: {e}");
             Vec::new()
         });
-        let trending = self.trending_recommendations(tx, tenant_id, query).await.unwrap_or_else(|e| {
+        let trending = self.trending_recommendations(tx, tenant_id, &candidate_query).await.unwrap_or_else(|e| {
             warn!("trending_recommendations failed in hybrid ensemble: {e}");
             Vec::new()
         });
 
+        // Normalize each sub-algorithm's score to [0.0, 1.0] before applying ensemble weights
         let mut ensemble_map: HashMap<Uuid, (f64, Option<Uuid>, Vec<String>)> = HashMap::new();
         for (weight, items) in [
             (0.4, collaborative),
@@ -485,11 +508,23 @@ impl RecommendationService {
             (0.2, popularity),
             (0.1, trending),
         ] {
+            let max_score = items
+                .iter()
+                .map(|i| i.score)
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .fold(0.0_f64, f64::max);
+            let denom = if max_score > 0.0 { max_score } else { 1.0 };
+
             for item in items {
+                let norm_score = if item.score.is_finite() && item.score > 0.0 {
+                    (item.score / denom).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let entry = ensemble_map.entry(item.product_id).or_insert((0.0, None, Vec::new()));
-                entry.0 += item.score * weight;
+                entry.0 += norm_score * weight;
                 if entry.1.is_none() {
-                    entry.1 = item.category_id; // keep the real category, not nil
+                    entry.1 = item.category_id;
                 }
                 if let Some(reason) = &item.reason {
                     entry.2.push(reason.clone());
@@ -515,9 +550,7 @@ impl RecommendationService {
 
         results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
 
-        let limit = query.limit.unwrap_or(20) as usize;
-        let offset = query.offset.unwrap_or(0) as usize;
-        Ok(results.into_iter().skip(offset).take(limit).collect())
+        Ok(results.into_iter().skip(offset as usize).take(limit as usize).collect())
     }
 
     async fn content_based(
@@ -529,8 +562,8 @@ impl RecommendationService {
         let product_id = query.product_id.ok_or_else(|| {
             RecommendationError::Validation("product_id required for content based filtering".to_string())
         })?;
-        let limit = query.limit.unwrap_or(20);
-        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(20).clamp(1, 100);
+        let offset = query.offset.unwrap_or(0).max(0);
         
         let items = sqlx::query_as::<_, RecommendationItem>(
             r#"
@@ -544,7 +577,7 @@ impl RecommendationService {
                 'ContentBased' as reason,
                 jsonb_build_object('recommendation_type', 'content_based') as metadata
             FROM product_ml_features p
-            JOIN products pr ON p.product_id = pr.id
+            JOIN products pr ON p.product_id = pr.id AND pr.tenant_id = $1
             WHERE p.tenant_id = $1 AND p.product_id != $2
             ORDER BY score DESC
             LIMIT $3 OFFSET $4
@@ -567,8 +600,8 @@ impl RecommendationService {
         tenant_id: Uuid,
         query: &RecommendationQuery,
     ) -> Result<Vec<RecommendationItem>, RecommendationError> {
-        let limit = query.limit.unwrap_or(20);
-        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(20).clamp(1, 100);
+        let offset = query.offset.unwrap_or(0).max(0);
         
         let items = sqlx::query_as::<_, RecommendationItem>(
             r#"
@@ -579,7 +612,7 @@ impl RecommendationService {
                 'Popularity' as reason,
                 jsonb_build_object('recommendation_type', 'popularity') as metadata
             FROM products p
-            LEFT JOIN product_interactions pi ON p.id = pi.product_id
+            LEFT JOIN product_interactions pi ON p.id = pi.product_id AND pi.tenant_id = $1
             WHERE p.tenant_id = $1
             GROUP BY p.id, p.category_id
             ORDER BY score DESC
@@ -625,6 +658,7 @@ impl RecommendationService {
             sql.push_str(&format!(" AND p.id != ${}", param_index));
             // Note: If you meant exact match instead of exclusion, change `!=` to `=`
             param_index += 1;
+            tracing::debug!("Param index updated: {}", param_index);
         }
 
         // 2. Build and bind parameters safely
@@ -651,11 +685,11 @@ impl RecommendationService {
         query: &RecommendationQuery,
         _req: &HttpRequest,
     ) -> Result<RecommendationsResponse, RecommendationError> {
-        let mut tx = self.pool.begin().await
+        let mut tx = crate::db::begin_rls_tx(&self.pool, tenant_id).await
             .map_err(|e| RecommendationError::Database(e.to_string()))?;
 
-        let limit = query.limit.unwrap_or(20).min(100);
-        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(20).clamp(1, 100);
+        let offset = query.offset.unwrap_or(0).max(0);
 
         let items = self.hybrid_recommendations(&mut tx, tenant_id, query).await?;
         let total = self.get_recommendation_count(&mut tx, tenant_id, query).await?;
@@ -713,6 +747,7 @@ impl RecommendationService {
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/recommendations")
+            .wrap(platform::middleware::RequirePermission::new("analytics:read"))
             .route("/feed", web::get().to(get_personalized_feed))
             .route("/trending", web::get().to(get_trending_recommendations))
             .route("/similar/{product_id}", web::get().to(get_similar_products))
@@ -776,10 +811,14 @@ pub async fn get_trending_recommendations(
         .ok_or_else(|| RecommendationError::Unauthorized("Missing tenant context".to_string()))?
         .tenant_id;
 
-    let limit = query.get("limit")
+    let limit: i32 = query.get("limit")
         .and_then(|s| s.parse().ok())
         .unwrap_or(20)
-        .min(100);
+        .clamp(1, 100);
+
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
 
     let items = sqlx::query_as::<_, RecommendedItem>(
         r#"
@@ -790,7 +829,7 @@ pub async fn get_trending_recommendations(
                 COUNT(*) as interactions,
                 RANK() OVER (ORDER BY COUNT(*) DESC) as trend_rank
             FROM products p
-            JOIN product_interactions pi ON pi.product_id = p.id
+            JOIN product_interactions pi ON pi.product_id = p.id AND pi.tenant_id = $1
             WHERE p.tenant_id = $1
                 AND pi.created_at > NOW() - INTERVAL '7 days'
                 AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
@@ -814,9 +853,10 @@ pub async fn get_trending_recommendations(
     .bind(tenant_id)
     .bind(query.get("category_id").and_then(|s| Uuid::parse_str(s).ok()))
     .bind(limit)
-    .fetch_all(pool.get_ref())
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| RecommendationError::Database(e.to_string()))?;
+    let _ = tx.commit().await;
 
     let total = items.len() as i64;
     Ok(HttpResponse::Ok().json(RecommendationsResponse {
@@ -864,10 +904,14 @@ pub async fn get_similar_products(
         .ok_or_else(|| RecommendationError::Unauthorized("Missing tenant context".to_string()))?
         .tenant_id;
 
-    let limit = query.get("limit")
+    let limit: i32 = query.get("limit")
         .and_then(|s| s.parse().ok())
         .unwrap_or(10)
-        .min(50);
+        .clamp(1, 50);
+
+    let mut tx = crate::db::begin_rls_tx(pool.get_ref(), tenant_id)
+        .await
+        .map_err(|e| RecommendationError::Database(e.to_string()))?;
 
     let items = sqlx::query_as::<_, RecommendedItem>(
         r#"
@@ -883,7 +927,7 @@ pub async fn get_similar_products(
                 (1 - (pf.feature_vector <=> (SELECT feature_vector FROM seed_vector))) as similarity
             FROM product_ml_features pf
             JOIN products p ON p.id = pf.product_id AND p.tenant_id = $1
-            WHERE pf.product_id != $2
+            WHERE pf.tenant_id = $1 AND pf.product_id != $2
                 AND (1 - (pf.feature_vector <=> (SELECT feature_vector FROM seed_vector))) > 0.2
             ORDER BY similarity DESC
             LIMIT $3
@@ -904,9 +948,10 @@ pub async fn get_similar_products(
     .bind(tenant_id)
     .bind(product_id)
     .bind(limit)
-    .fetch_all(pool.get_ref())
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| RecommendationError::Database(e.to_string()))?;
+    let _ = tx.commit().await;
 
     let total = items.len() as i64;
     Ok(HttpResponse::Ok().json(RecommendationsResponse {
