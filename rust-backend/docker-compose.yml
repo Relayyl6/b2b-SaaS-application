@@ -82,7 +82,7 @@ services:
   # TIMESCALEDB — API request logs, usage metering, analytics
   # ──────────────────────────────────────────────────────────
   timescaledb:
-    image: timescale/timescaledb:latest-pg16
+    image: timescale/timescaledb-ha:pg16.4-ts2.16.1
     container_name: caas_timescaledb
     restart: unless-stopped
     environment:
@@ -93,6 +93,7 @@ services:
       - "5434:5432"
     volumes:
       - timescale_data:/var/lib/postgresql/data
+      - ./scripts/init-analytics-db.sql:/docker-entrypoint-initdb.d/01-init-analytics.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U analytics_user -d commerce_analytics"]
       interval: 10s
@@ -177,7 +178,7 @@ services:
     ports:
       - "9090:9090"
     volumes:
-      - ./scripts/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     profiles:
       - observability

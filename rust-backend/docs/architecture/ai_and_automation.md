@@ -54,7 +54,7 @@ B2B buyers need to find highly specific industrial components using natural lang
 Eliminates reliance on costly external search providers like Algolia or Elasticsearch while delivering sub-millisecond local latency. The deep integration natively understands B2B domain-specific terminology that generic search engines miss.
 
 ---
-
+<!-- 
 **2. Dynamic Pricing Engine**
 
 **The Problem It Solves:**
@@ -97,7 +97,7 @@ B2B margins fluctuate based on real-time inventory, supplier costs, and competit
   ```typescript
   // TypeScript SDK
   const price = await client.ai.getDynamicPrice({ productId: "123", buyerId: "456" });
-  ```
+  ``` -->
 
 **Why This Feature Creates Competitive Moat:**
 Increases merchant profitability automatically without complex manual pricing rule configurations. It allows merchants to react to market conditions faster than competitors on legacy platforms like Commercetools.
@@ -1310,7 +1310,7 @@ Standard, static email reminders are easily ignored. AI-driven recovery optimize
 Commercetools requires you to build and host your own event streaming infrastructure to orchestrate multi-channel recovery, whereas our native RabbitMQ integrations trigger recovery models seamlessly out-of-the-box for all tenants. -->
 
 ---
-**8. Cognitive Customer Support Triage**
+<!-- **8. Cognitive Customer Support Triage**
 
 **The Problem It Solves:**
 High volumes of complex B2B support tickets get routed to the wrong agents, delaying critical SLA resolutions. NLP-based triage categorizes, prioritizes, and routes tickets instantly, cutting average resolution time by 30%.
@@ -1354,10 +1354,10 @@ High volumes of complex B2B support tickets get routed to the wrong agents, dela
   ```
 
 **Why This Feature Creates Competitive Moat:**
-Salesforce Commerce's legacy Apex architecture makes deploying modern deep learning models for text classification nearly impossible, while our native Rust inference engine securely triages tickets on-cluster without slow external API calls.
+Salesforce Commerce's legacy Apex architecture makes deploying modern deep learning models for text classification nearly impossible, while our native Rust inference engine securely triages tickets on-cluster without slow external API calls. -->
 
 ---
-**9. Predictive Lead Scoring for B2B Sales**
+<!-- **9. Predictive Lead Scoring for B2B Sales**
 
 **The Problem It Solves:**
 B2B Sales reps waste valuable time on low-probability prospects instead of high-value whales. Predictive lead scoring continuously analyzes browsing behavior and company data to surface the top 5% of leads, increasing sales win rates by 22%.
@@ -1402,7 +1402,7 @@ B2B Sales reps waste valuable time on low-probability prospects instead of high-
   ```
 
 **Why This Feature Creates Competitive Moat:**
-Magento's heavy table locks prevent real-time scoring updates during peak traffic, while our CQRS architecture allows lead scores to update asynchronously without affecting the primary storefront read paths.
+Magento's heavy table locks prevent real-time scoring updates during peak traffic, while our CQRS architecture allows lead scores to update asynchronously without affecting the primary storefront read paths. -->
 
 ---
 **10. Generative Product Description Engine**
@@ -1437,7 +1437,7 @@ Writing SEO-optimized product descriptions for a catalog of 500,000 industrial p
   );
   CREATE INDEX ON ai_generated_descriptions (tenant_id, approved);
   ```
-* **Integration:** Listens to RabbitMQ `catalog.item.created` events. A Tokio worker pool groups requests into batches of 20 using `futures::future::join_all` to maximize OpenAI API throughput.
+* **Integration:** Listens to RabbitMQ `product.created or catalog.item.created or inventory.created` events. A Tokio worker pool groups requests into batches of 20 using `futures::future::join_all` to maximize OpenAI API throughput.
 * **CI/CD / Ops:** Prometheus strictly monitors OpenAI API rate limits and token usage. Workers auto-pause via Redis flags if billing limits are approached.
 * **SDK Design:**
   ```typescript

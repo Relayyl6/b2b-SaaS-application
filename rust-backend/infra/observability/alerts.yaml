@@ -1,1 +1,42 @@
-# Prometheus Alert Rules
+groups:
+  - name: analytics-slo-alerts
+    rules:
+      - alert: AnalyticsServiceDown
+        expr: up{job="analytics"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: analytics
+        annotations:
+          summary: "Analytics service scrape target is down"
+          description: "Prometheus has failed to scrape analytics:3007/metrics for >1m."
+
+      - alert: AnalyticsHigh5xxRate
+        expr: |
+          sum(rate(http_requests_total{service="analytics",status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_requests_total{service="analytics"}[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: analytics
+        annotations:
+          summary: "Analytics 5xx error rate above 5% over 5 minutes"
+
+      - alert: AnalyticsHighP99Latency
+        expr: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service="analytics"}[5m])) by (le)) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+          service: analytics
+        annotations:
+          summary: "Analytics p99 latency exceeds 2 seconds"
+
+      - alert: AnalyticsAuthDenialSpike
+        expr: sum(rate(http_requests_total{service="analytics",status=~"401|403"}[5m])) > 20
+        for: 3m
+        labels:
+          severity: warning
+          service: analytics
+        annotations:
+          summary: "Elevated authentication/authorization denials on analytics"

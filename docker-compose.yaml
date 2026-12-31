@@ -31,7 +31,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      SERVICE_PORT: 3005
+      SERVICE_PORT: 3006
       AMQP_ADDR: ${AMQP_ADDR}
     depends_on:
       - postgres
@@ -65,7 +65,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      SERVICE_PORT: 3005
+      SERVICE_PORT: 3004
       AMQP_ADDR: ${AMQP_ADDR}
     depends_on:
       - postgres

@@ -1,0 +1,38 @@
+# Free-Tier MVP Docker Compose (Single Neon DB + Single Redis 7, NO RabbitMQ)
+#
+# Usage:
+#   1. Copy rust-backend/.env (set DATABASE_URL to your Neon DB using a NOBYPASSRLS role,
+#      and REDIS_URL to a free Upstash Redis >= 5.0 or the bundled redis:7 service).
+#   2. Start the single-port monolith (:8080) + optional Redis:
+#        docker compose -f docker-compose.free.yaml up --build
+#
+# When a service outgrows the free VM, peel just that service onto its own host
+# and set its *_SERVICE_URL env var on platform-monolith.
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  platform-monolith:
+    build:
+      context: .
+      dockerfile: rust-backend/Dockerfile
+    command: ["platform-monolith"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      PORT: 8080
+      RUN_MIGRATIONS: "false"
+      RUST_LOG: info
+    depends_on:
+      - redis
+    ports:
+      - "8080:8080"
+
+volumes:
+  redis_data:

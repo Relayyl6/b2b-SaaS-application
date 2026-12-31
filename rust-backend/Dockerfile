@@ -1,8 +1,6 @@
 # Stage 1: Recipe planner (cargo-chef)
-# We use cargo-chef to heavily cache our Rust dependencies. 
-# This turns a 20-minute build into a 1-minute build if only source code changed!
-FROM rust:1.77-slim AS chef
-RUN cargo install cargo-chef
+FROM rust:1.83-slim-bookworm AS chef
+RUN cargo install cargo-chef --locked
 WORKDIR /app
 
 FROM chef AS planner
@@ -11,25 +9,27 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 # Stage 2: Cacher & Builder
 FROM chef AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=planner /app/recipe.json recipe.json
-# Build dependencies - this is the caching layer!
 RUN cargo chef cook --release --recipe-path recipe.json
-# Build application
 COPY . .
-# We pass the service name as an argument so this single Dockerfile can build EVERY microservice
 ARG SERVICE_NAME
 RUN cargo build --release -p ${SERVICE_NAME}
 
-# Stage 3: Runtime
-# We use a tiny base image to keep the final container size under 50MB
+# Stage 3: Minimal Non-Root Runtime
 FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libssl3 ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 appuser \
+    && useradd --system --uid 10001 --gid appuser --home-dir /app --shell /usr/sbin/nologin appuser
 WORKDIR /app
-# Install OpenSSL (required for reqwest/HTTPS calls)
-RUN apt-get update && apt-get install -y libssl3 ca-certificates && rm -rf /var/lib/apt/lists/*
-
 ARG SERVICE_NAME
-# Copy the compiled binary from the builder stage
+ARG SERVICE_PORT=3007
+ENV SERVICE_PORT=${SERVICE_PORT}
 COPY --from=builder /app/target/release/${SERVICE_NAME} /usr/local/bin/app
-
-# The entrypoint runs our binary
+RUN chown -R appuser:appuser /app
+USER appuser
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:${SERVICE_PORT}/healthz || exit 1
 CMD ["app"]

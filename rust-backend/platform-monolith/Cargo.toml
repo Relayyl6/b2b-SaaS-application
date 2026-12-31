@@ -1,0 +1,24 @@
+[package]
+name = "platform-monolith"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "platform-monolith"
+path = "src/main.rs"
+
+[dependencies]
+actix-web.workspace = true
+analytics = { path = "../analytics" }
+chrono.workspace = true
+dotenvy.workspace = true
+platform.workspace = true
+redis.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

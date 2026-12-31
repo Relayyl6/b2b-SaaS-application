@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
     "api-gateway",
-    "analytics", "e2e-tests",
+    "analytics",
     "inventory-management",
     "logistics",
     "notifications",
@@ -13,6 +13,7 @@ members = [
     "supplier-management",
     "user-management",
     "e2e-tests", "gateway-tests", "tenant-management",
+    "platform-monolith",
 ]
 
 [workspace.package]
@@ -70,6 +71,9 @@ futures-util = "0.3.30"
 hmac = "0.12.1"
 sha2 = "0.10.8"
 hex = "0.4.3"
+subtle = "2.6"
+url = "2.5"
+tokio-util = "0.7"
 
 # Observability (OpenTelemetry + Prometheus) — used directly only in platform
 opentelemetry = "0.27"
@@ -100,5 +104,12 @@ lto = "thin"
 codegen-units = 1
 opt-level = 3
 strip = "symbols"
+
+# Prevent MSVC PDB size exhaustion (LNK1318) when linking the large analytics test/dev binary on Windows
+[profile.dev.package.analytics]
+debug = 0
+
+[profile.test.package.analytics]
+debug = 0
 
 

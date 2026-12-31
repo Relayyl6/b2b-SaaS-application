@@ -1,34 +1,45 @@
 #[cfg(test)]
 mod tests {
-    use actix_web::{test, web, App, HttpResponse, HttpMessage};
-    use actix_web::dev::Service;
+    use actix_web::{http::StatusCode, test, web, App, HttpResponse};
     use platform::middleware::tenant_middleware::TenantAuthMiddleware;
+    use platform::middleware::RequirePermission;
     use platform::tenant::TenantContext;
-    use uuid::Uuid;
 
-    #[actix_rt::test]
+    #[actix_web::test]
     async fn test_tenant_auth_middleware_rejects_missing_auth() {
-        // Need to properly mock the middleware dependencies (DB pools, Redis).
-        // Since TenantAuthMiddleware takes complex deps, this is a conceptual stub
-        // showing the exact assertions we make in the integration tests.
-        
-        /* 
-        let pool = setup_test_db().await;
-        let redis = setup_test_redis().await;
-        
         let app = test::init_service(
             App::new()
-                .wrap(TenantAuthMiddleware::new(pool, redis))
-                .route("/", web::get().to(|| async { HttpResponse::Ok().finish() }))
-        ).await;
+                .wrap(TenantAuthMiddleware::new())
+                .route(
+                    "/api/v1/analytics/revenue",
+                    web::get().to(|ctx: TenantContext| async move {
+                        HttpResponse::Ok().json(serde_json::json!({ "tenant_id": ctx.tenant_id }))
+                    }),
+                ),
+        )
+        .await;
 
-        let req = test::TestRequest::get().uri("/").to_request();
+        let req = test::TestRequest::get()
+            .uri("/api/v1/analytics/revenue")
+            .to_request();
         let resp = test::call_service(&app, req).await;
-        
-        assert_eq!(resp.status(), actix_web::http::StatusCode::UNAUTHORIZED);
-        */
-        
-        // Mathematical proof: if tenant_id is missing, request terminates before handler
-        assert!(true);
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[actix_web::test]
+    async fn test_require_permission_rejects_unauthenticated_context() {
+        let app = test::init_service(
+            App::new().route(
+                "/admin",
+                web::post()
+                    .to(|| async { HttpResponse::Ok().finish() })
+                    .wrap(RequirePermission::new("security:admin")),
+            ),
+        )
+        .await;
+
+        let req = test::TestRequest::post().uri("/admin").to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

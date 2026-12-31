@@ -69,7 +69,7 @@ impl StreamPublisher {
         let mut conn = pool.get().await?;
         
         let mut pipe = redis::pipe();
-        // 1. Publish to the new Tenant-Isolated stream (Phase 3)
+        // 1. Publish to the Tenant-Isolated domain stream
         pipe.cmd("XADD")
             .arg(&tenant_stream)
             .arg("MAXLEN").arg("~").arg(100_000)
@@ -78,7 +78,7 @@ impl StreamPublisher {
             .arg("tenant_id").arg(&tenant_str)
             .arg("payload").arg(&payload);
             
-        // 2. Publish to the legacy Global stream (Backwards compatibility - "dont break anything")
+        // 2. Publish to the Domain Global stream (backwards-compatible subscribers)
         pipe.cmd("XADD")
             .arg(global_stream)
             .arg("MAXLEN").arg("~").arg(100_000)
@@ -87,8 +87,18 @@ impl StreamPublisher {
             .arg("tenant_id").arg(&tenant_str)
             .arg("payload").arg(&payload);
 
-        let (tenant_id, _global_id): (String, String) = pipe.query_async(&mut *conn).await?;
-        Ok(tenant_id)
+        // 3. Mirror EVERY event to the Central Events Stream for durable indexing & cross-service replay
+        pipe.cmd("XADD")
+            .arg(crate::contracts::events::CENTRAL_EVENTS_STREAM)
+            .arg("MAXLEN").arg("~").arg(500_000)
+            .arg("*")
+            .arg("event_type").arg(event_type)
+            .arg("tenant_id").arg(&tenant_str)
+            .arg("payload").arg(&payload);
+
+        let (tenant_msg_id, _global_id, _central_id): (String, String, String) =
+            pipe.query_async(&mut *conn).await?;
+        Ok(tenant_msg_id)
     }
 
     pub fn publish_async<T>(&self, event_type: &str, message: T)
@@ -153,11 +163,20 @@ pub async fn insert_outbox_event(
     event_type: &str,
     payload: serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Enforce non-nil tenant_id on every outbox event so cross-service streams stay tenant-isolated
+    let tenant_id = payload
+        .get("tenant_id")
+        .and_then(|v| v.as_str())
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .filter(|u| !u.is_nil())
+        .ok_or("insert_outbox_event requires a non-nil tenant_id UUID in payload")?;
+
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO outbox (id, event_type, payload, published, created_at) VALUES ($1, $2, $3, false, NOW())",
+        "INSERT INTO outbox (id, tenant_id, event_type, payload, published, created_at) VALUES ($1, $2, $3, $4, false, NOW())",
     )
     .bind(id)
+    .bind(tenant_id)
     .bind(event_type)
     .bind(&payload)
     .execute(&mut **tx)
@@ -179,10 +198,88 @@ pub fn start_outbox_worker(
     });
 }
 
+/// Drains unpublished `outbox` events for a single tenant strictly inside an RLS transaction.
+pub async fn process_outbox_batch_for_tenant(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    publisher: &StreamPublisher,
+) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('app.current_tenant_id', $1, true)")
+        .bind(tenant_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+
+    let events = sqlx::query(
+        "SELECT id, event_type, payload FROM outbox WHERE tenant_id = $1 AND published = false ORDER BY created_at ASC LIMIT 50 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(tenant_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    if events.is_empty() {
+        tx.rollback().await?;
+        return Ok(0);
+    }
+
+    let mut published_count = 0usize;
+    for row in &events {
+        use sqlx::Row;
+        let id: Uuid = row.try_get("id")?;
+        let event_type: String = row.try_get("event_type")?;
+        let payload: serde_json::Value = row.try_get("payload")?;
+
+        match publisher.publish(&event_type, &payload).await {
+            Ok(_) => {
+                sqlx::query("UPDATE outbox SET published = true, published_at = NOW(), last_error = NULL WHERE id = $1 AND tenant_id = $2")
+                    .bind(id)
+                    .bind(tenant_id)
+                    .execute(&mut *tx)
+                    .await?;
+                published_count += 1;
+            }
+            Err(e) => {
+                let err_msg = e.to_string();
+                tracing::error!(outbox_id = %id, tenant_id = %tenant_id, event_type = %event_type, error = %err_msg, "Failed to publish outbox event");
+                let _ = sqlx::query("UPDATE outbox SET retries = retries + 1, last_error = $3 WHERE id = $1 AND tenant_id = $2")
+                    .bind(id)
+                    .bind(tenant_id)
+                    .bind(&err_msg)
+                    .execute(&mut *tx)
+                    .await;
+            }
+        }
+    }
+
+    tx.commit().await?;
+    Ok(published_count)
+}
+
 async fn process_outbox_batch(
     pool: &sqlx::PgPool,
     publisher: &StreamPublisher,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // When `analytics_active_tenants` exists (FORCE RLS mode), drain per-tenant under SET LOCAL RLS
+    let has_tenant_registry: Option<String> =
+        sqlx::query_scalar("SELECT to_regclass('public.analytics_active_tenants')::text")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(None);
+
+    if has_tenant_registry.is_some() {
+        let tenants: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM analytics_active_tenants ORDER BY last_seen_at DESC LIMIT 1000",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        for tenant_id in tenants {
+            let _ = process_outbox_batch_for_tenant(pool, tenant_id, publisher).await;
+        }
+        return Ok(());
+    }
+
     let mut tx = pool.begin().await?;
     
     // Select batch of unpublished events, locking them
@@ -205,15 +302,20 @@ async fn process_outbox_batch(
 
         match publisher.publish(&event_type, &payload).await {
             Ok(_) => {
-                // Delete once successfully published
-                sqlx::query("DELETE FROM outbox WHERE id = $1")
+                // Mark published with timestamp for auditability (instead of blind delete)
+                sqlx::query("UPDATE outbox SET published = true, published_at = NOW(), last_error = NULL WHERE id = $1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;
             }
             Err(e) => {
-                tracing::error!("Failed to publish outbox event {}: {}", id, e);
-                // Keep it in the table to be retried
+                let err_msg = e.to_string();
+                tracing::error!(outbox_id = %id, event_type = %event_type, error = %err_msg, "Failed to publish outbox event");
+                let _ = sqlx::query("UPDATE outbox SET retries = retries + 1, last_error = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(&err_msg)
+                    .execute(&mut *tx)
+                    .await;
             }
         }
     }
@@ -224,14 +326,22 @@ async fn process_outbox_batch(
 
 pub fn stream_for_event(event_type: &str) -> &'static str {
     match event_type.split('.').next().unwrap_or("platform") {
-        "product" => "stream:products",
+        "product" | "catalog" => "stream:products",
         "order" => "stream:orders",
         "inventory" => "stream:inventory",
         "logistics" => "stream:logistics",
-        "payment" => "stream:payments",
+        "payment" | "chargeback" => "stream:payments",
         "user" => "stream:users",
         "supplier" | "tenant" => "stream:suppliers",
         "notification" => "stream:notifications",
+        "rfq" | "quote" | "commerce" => "stream:commerce",
+        "support" | "ticket" => "stream:support",
+        "ai" => "stream:ai",
+        "crm" => "stream:crm",
+        "growth" => "stream:growth",
+        "analytics" | "data" => "stream:analytics",
+        "security" | "gdpr" => "stream:security",
+        "webhook" => "stream:webhooks",
         _ => "stream:platform",
     }
 }

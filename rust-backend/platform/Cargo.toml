@@ -27,6 +27,14 @@ sqlx = { workspace = true, features = ["runtime-tokio-native-tls", "postgres", "
 dotenvy.workspace = true
 actix-ws.workspace = true
 tokio-cron-scheduler.workspace = true
-
-
 lapin.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+subtle.workspace = true
+url.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+ring = "0.17"
+base64 = "0.22"
