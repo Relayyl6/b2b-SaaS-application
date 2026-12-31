@@ -1,8 +1,6 @@
 // Auto-generated foundational structs from blueprints
 // These must be integrated into models.rs manually
 
-use serde::{Serialize, Deserialize};
-
 // --- Blueprint API Payload ---
 // POST /api/v1/security/api-scan
 //   // Request

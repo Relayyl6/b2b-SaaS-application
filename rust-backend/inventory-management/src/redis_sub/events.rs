@@ -220,18 +220,17 @@ pub async fn reserve_stock_from_order(
     .await?;
 
     let available = qty - reserved;
-    let mut can_fulfill = false;
-    if !is_dropship {
-        can_fulfill = available >= qty_requested;
+    let can_fulfill = if !is_dropship {
+        available >= qty_requested
     } else {
         match sync_strategy.as_str() {
-            "real-time" => can_fulfill = available >= qty_requested,
-            "daily-batch" => can_fulfill = (available + 5) >= qty_requested,
-            "unlimited" | _ => can_fulfill = true,
+            "real-time" => available >= qty_requested,
+            "daily-batch" => (available + 5) >= qty_requested,
+            "unlimited" | _ => true,
         }
-    }
+    };
 
-    if !is_dropship && available < qty_requested {
+    if !can_fulfill {
         tx.rollback().await?;
         let reject_event = ProductEvent {
             tenant_id: event.tenant_id.or(Some(event.supplier_id)),
@@ -534,4 +533,5 @@ mod tests {
         assert!(true);
     }
 }
+
 

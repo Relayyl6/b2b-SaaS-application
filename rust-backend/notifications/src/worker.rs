@@ -119,10 +119,10 @@ async fn try_consume_dlq(
         match serde_json::from_slice::<crate::models::Notification>(data) {
             Ok(notification) if notification.attempts < 5 => {
                 // Reset to pending so the delivery worker picks it up
-                sqlx::query!(
+                sqlx::query(
                     "UPDATE notifications SET status = 'pending' WHERE id = $1 AND status = 'failed'",
-                    notification.id
                 )
+                .bind(notification.id)
                 .execute(pool)
                 .await
                 .ok();

@@ -161,22 +161,27 @@ impl TenantRepo {
         name: &str,
         prefix: &str,
         hashed_key: &str,
+        key_type: &str,
+        environment: &str,
         scopes: Vec<String>,
         expires_at: Option<DateTime<Utc>>,
+        new_id: Uuid,
     ) -> Result<ApiKey, sqlx::Error> {
         let scopes_json = serde_json::to_value(&scopes).unwrap_or(Value::Null);
         let row = sqlx::query_as::<_, ApiKey>(
             r#"
             INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, key_type, environment, scopes, expires_at, created_at, last_used_at, is_active)
-            VALUES ($1, $2, $3, $4, $5, 'sk', 'live', $6, $7, NOW(), NULL, TRUE)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NULL, TRUE)
             RETURNING id, tenant_id, name, key_prefix as prefix, key_hash as hashed_key, scopes, expires_at, created_at, last_used_at, NULL as revoked_at, NULL as deleted_at
             "#
         )
-        .bind(Uuid::new_v4())
+        .bind(new_id)
         .bind(tenant_id)
         .bind(name)
         .bind(prefix)
         .bind(hashed_key)
+        .bind(key_type)
+        .bind(environment)
         .bind(&scopes_json)
         .bind(expires_at)
         .fetch_one(pool)
@@ -190,20 +195,21 @@ impl TenantRepo {
         pool: &PgPool,
         key_id: &Uuid,
         tenant_id: &Uuid,
-    ) -> Result<PgQueryResult, sqlx::Error> {
-        let result = sqlx::query(
+    ) -> Result<Option<String>, sqlx::Error> {
+        let key_hash = sqlx::query_scalar::<_, String>(
             r#"
             UPDATE api_keys
             SET is_active = FALSE
             WHERE id = $1 AND tenant_id = $2
+            RETURNING key_hash
             "#
         )
         .bind(key_id)
         .bind(tenant_id)
-        .execute(pool)
+        .fetch_optional(pool)
         .await?;
 
-        Ok(result)
+        Ok(key_hash)
     }
 
     pub async fn get_api_key_by_id(

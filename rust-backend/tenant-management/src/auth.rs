@@ -1,5 +1,4 @@
 use rand::Rng;
-use sha2::{Sha256, Digest};
 use bs58;
 
 pub struct ApiKey {
@@ -26,10 +25,8 @@ pub fn generate_api_key(key_type: &str, environment: &str) -> ApiKey {
         &random_part[..26]
     );
 
-    // Compute the hash (this is what gets stored in the DB)
-    let mut hasher = Sha256::new();
-    hasher.update(plaintext.as_bytes());
-    let hash = format!("{:x}", hasher.finalize());
+    // Compute the HMAC-SHA256 digest (this is what gets stored in DB & used to index Redis)
+    let hash = platform::tenant::hmac_api_key(&plaintext);
 
     // The prefix is used to look up which hash to compare against
     let prefix = plaintext[..10].to_string(); // e.g. "sk_live_7c"

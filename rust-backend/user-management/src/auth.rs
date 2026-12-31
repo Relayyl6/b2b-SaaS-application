@@ -3,8 +3,7 @@ use crate::models::UserRole;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use chrono;
-use jsonwebtoken::{EncodingKey, Header, encode};
-use sqlx::PgPool;
+use jsonwebtoken::encode;
 use uuid::Uuid;
 
 pub fn hash_password(password: &str) -> String {
@@ -56,6 +55,10 @@ pub fn create_jwt_with_tenant(
     let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
     header.kid = Some("caas_prod_key_001".to_string());
 
+    let now_ts = chrono::Utc::now().timestamp() as usize;
+    let issuer = std::env::var("JWT_ISSUER").ok();
+    let audience = std::env::var("JWT_AUDIENCE").ok();
+
     let access_exp = chrono::Utc::now()
         .checked_add_signed(chrono::Duration::minutes(15))
         .unwrap()
@@ -72,6 +75,10 @@ pub fn create_jwt_with_tenant(
         exp: access_exp,
         tenant_id,
         tier: tier.clone(),
+        token_use: "access".to_string(),
+        nbf: Some(now_ts),
+        iss: issuer.clone(),
+        aud: audience.clone(),
     };
 
     let refresh_claims = Claims {
@@ -80,6 +87,10 @@ pub fn create_jwt_with_tenant(
         exp: refresh_exp,
         tenant_id,
         tier,
+        token_use: "refresh".to_string(),
+        nbf: Some(now_ts),
+        iss: issuer,
+        aud: audience,
     };
 
     let access_token = encode(&header, &access_claims, &encoding_key)?;

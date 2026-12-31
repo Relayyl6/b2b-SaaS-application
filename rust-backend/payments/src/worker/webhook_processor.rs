@@ -6,7 +6,7 @@ use tracing::{error, info};
 use uuid::Uuid;
 use serde_json::Value;
 
-pub async fn start_webhook_processor(pool: PgPool) {
+pub fn start_webhook_processor(pool: PgPool) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         loop {
@@ -66,3 +66,4 @@ async fn process_pending_webhooks(pool: &PgPool) -> Result<(), sqlx::Error> {
 
     Ok(())
 }
+

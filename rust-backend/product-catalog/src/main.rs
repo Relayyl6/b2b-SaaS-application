@@ -73,13 +73,15 @@ async fn main() -> std::io::Result<()> {
     let pool = PgPool::connect(&database_url)
         .await
         .expect("Failed to connect to Postgres");
-    sqlx::migrate!("./migrations")
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator
         .run(&pool)
         .await
         .expect("Migrations failed");
 
     let db_router = web::Data::new(platform::db_router::DynamicPoolRouter::new(pool.clone()));
-    let repo = web::Data::new(ProductRepo::new());
+    let _repo = web::Data::new(ProductRepo::new());
     let redis_pub = match &redis_url {
         Some(url) => match RedisPublisher::new(url).await {
             Ok(pubw) => web::Data::new(pubw),
@@ -106,7 +108,7 @@ async fn main() -> std::io::Result<()> {
         .expect("redis client"),
     );
 
-    let storage: std::sync::Arc<dyn StorageProvider> = std::sync::Arc::new(CloudinaryStorage::new(
+    let _storage: std::sync::Arc<dyn StorageProvider> = std::sync::Arc::new(CloudinaryStorage::new(
         env::var("CLOUDINARY_CLOUD_NAME").unwrap_or_default(),
         env::var("CLOUDINARY_API_KEY").unwrap_or_default(),
         env::var("CLOUDINARY_API_SECRET").unwrap_or_default(),

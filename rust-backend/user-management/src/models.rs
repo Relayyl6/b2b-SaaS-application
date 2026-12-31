@@ -83,6 +83,18 @@ pub struct Claims {
     pub tenant_id: Uuid,
     #[serde(default)]
     pub tier: platform::tenant::PricingTier,
+    #[serde(default = "default_token_use")]
+    pub token_use: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nbf: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iss: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aud: Option<String>,
+}
+
+fn default_token_use() -> String {
+    "access".to_string()
 }
 
 #[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
@@ -170,6 +182,10 @@ mod tests {
             exp: 1234567890,
             tenant_id: Uuid::nil(),
             tier: platform::tenant::PricingTier::Free,
+            token_use: "access".to_string(),
+            nbf: None,
+            iss: None,
+            aud: None,
         };
         let serialized = serde_json::to_string(&claims).unwrap();
         assert!(serialized.contains(&id.to_string()));

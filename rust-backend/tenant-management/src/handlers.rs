@@ -1,9 +1,6 @@
 use actix_web::{web, HttpResponse, Responder};
 use uuid::Uuid;
 use chrono::Utc;
-use bcrypt::{hash, DEFAULT_COST};
-use rand::distributions::Alphanumeric;
-use rand::{thread_rng, Rng};
 use crate::db::TenantRepo;
 use crate::models::*;
 use crate::events;
@@ -49,7 +46,7 @@ pub async fn create_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::Pg
         }
         Err(e) => {
             let _ = tx.rollback().await;
-            Err(crate::errors::TenantError::Database(e))
+            Err(if let sqlx::Error::Database(db_err) = &e { if db_err.constraint() == Some("tenants_slug_key") || db_err.is_unique_violation() { crate::errors::TenantError::Conflict } else { crate::errors::TenantError::Database(e) } } else { crate::errors::TenantError::Database(e) })
         }
     }
 }
@@ -65,7 +62,7 @@ pub async fn get_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgPoo
     match repo.get_tenant_by_id(&pool, &path.into_inner()).await {
         Ok(Some(tenant)) => Ok(HttpResponse::Ok().json(TenantResponse::from(tenant))),
         Ok(None) => Err(crate::errors::TenantError::NotFound),
-        Err(e) => Err(crate::errors::TenantError::Database(e))
+        Err(e) => Err(if let sqlx::Error::Database(db_err) = &e { if db_err.constraint() == Some("tenants_slug_key") || db_err.is_unique_violation() { crate::errors::TenantError::Conflict } else { crate::errors::TenantError::Database(e) } } else { crate::errors::TenantError::Database(e) })
     }
 }
 
@@ -84,7 +81,7 @@ pub async fn list_tenants(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::PgP
             let trs: Vec<TenantResponse> = tenants.into_iter().map(TenantResponse::from).collect();
             Ok(HttpResponse::Ok().json(ListTenantsResponse { total: trs.len() as i64, tenants: trs, offset, limit }))
         }
-        Err(e) => Err(crate::errors::TenantError::Database(e))
+        Err(e) => Err(if let sqlx::Error::Database(db_err) = &e { if db_err.constraint() == Some("tenants_slug_key") || db_err.is_unique_violation() { crate::errors::TenantError::Conflict } else { crate::errors::TenantError::Database(e) } } else { crate::errors::TenantError::Database(e) })
     }
 }
 
@@ -135,7 +132,7 @@ pub async fn update_tenant(
         }
         Err(e) => {
             let _ = tx.rollback().await;
-            Err(crate::errors::TenantError::Database(e))
+            Err(if let sqlx::Error::Database(db_err) = &e { if db_err.constraint() == Some("tenants_slug_key") || db_err.is_unique_violation() { crate::errors::TenantError::Conflict } else { crate::errors::TenantError::Database(e) } } else { crate::errors::TenantError::Database(e) })
         }
         _ => {
             let _ = tx.rollback().await;
@@ -168,7 +165,7 @@ pub async fn delete_tenant(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::Pg
         }
         Err(e) => {
             let _ = tx.rollback().await;
-            Err(crate::errors::TenantError::Database(e))
+            Err(if let sqlx::Error::Database(db_err) = &e { if db_err.constraint() == Some("tenants_slug_key") || db_err.is_unique_violation() { crate::errors::TenantError::Conflict } else { crate::errors::TenantError::Database(e) } } else { crate::errors::TenantError::Database(e) })
         }
         _ => {
             let _ = tx.rollback().await;
@@ -191,7 +188,7 @@ pub async fn list_api_keys(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::Pg
             let key_responses: Vec<ApiKeyResponse> = keys.into_iter().map(|key| key.to_response(None)).collect();
             Ok(HttpResponse::Ok().json(ListApiKeysResponse { total: key_responses.len(), api_keys: key_responses }))
         }
-        Err(e) => Err(crate::errors::TenantError::Database(e))
+        Err(e) => Err(if let sqlx::Error::Database(db_err) = &e { if db_err.constraint() == Some("tenants_slug_key") || db_err.is_unique_violation() { crate::errors::TenantError::Conflict } else { crate::errors::TenantError::Database(e) } } else { crate::errors::TenantError::Database(e) })
     }
 }
 
@@ -204,36 +201,55 @@ pub async fn list_api_keys(repo: web::Data<TenantRepo>, pool: web::Data<sqlx::Pg
     security(("BearerAuth" = []), ("ApiKeyAuth" = []))
 )]
 pub async fn generate_api_key(
+    repo: web::Data<TenantRepo>,
     pool: web::Data<sqlx::PgPool>,
     redis_client: web::Data<redis::Client>,
     req: web::Json<GenerateKeyRequest>,
 ) -> impl Responder {
+    // Validate scopes against the central permission allowlist (blocks arbitrary "*" self-grant)
+    for scope in &req.scopes {
+        if !platform::tenant::is_valid_scope(scope) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "invalid_scope",
+                "message": format!("Unsupported API key scope: {}", scope)
+            }));
+        }
+    }
+
     let api_key = auth::generate_api_key(&req.key_type, &req.environment);
     let new_id = uuid::Uuid::new_v4();
 
-    // 1. Source of Truth: Save to PostgreSQL
-    let row = sqlx::query::<sqlx::Postgres>(
-        r#"
-        INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, key_type, environment, scopes)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        "#
-    )
-    .bind(new_id)
-    .bind(req.tenant_id)
-    .bind(&req.name)
-    .bind(&api_key.prefix)
-    .bind(&api_key.hash)
-    .bind(&req.key_type)
-    .bind(&req.environment)
-    .bind(&req.scopes)
-    .execute(pool.get_ref())
-    .await;
+    let row = repo.generate_api_key(
+        pool.as_ref(),
+        &req.tenant_id,
+        &req.name,
+        &api_key.prefix,
+        &api_key.hash,
+        &req.key_type,
+        &req.environment,
+        req.scopes.clone(),
+        req.expires_at,
+        new_id
+    ).await;
 
     if row.is_err() {
         return HttpResponse::InternalServerError().body("Database error");
     }
 
-    // 2. The Production Sync: Write-Through Cache to Redis
+    // Resolve authoritative tenant pricing tier from DB (never trust client headers)
+    let tenant_tier = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT tier FROM tenants WHERE id = $1"
+    )
+    .bind(&req.tenant_id)
+    .fetch_optional(pool.as_ref())
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .and_then(|t| t.parse::<platform::tenant::PricingTier>().ok())
+    .unwrap_or(platform::tenant::PricingTier::Free);
+
+    // 2. Write-Through Cache to Redis indexed strictly by HMAC-SHA256 hash (NEVER plaintext key)
     let record = serde_json::json!({
         "id": new_id,
         "tenant_id": req.tenant_id,
@@ -241,12 +257,13 @@ pub async fn generate_api_key(
         "key_hash": api_key.hash,
         "permissions": req.scopes,
         "rate_limit_override": None::<u64>,
-        "is_active": true
+        "is_active": true,
+        "tier": tenant_tier,
+        "expires_at": req.expires_at
     });
 
     if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
-        // The Gateway looks for `api_key:{plaintext_key}`
-        let redis_key = format!("api_key:{}", api_key.plaintext);
+        let redis_key = format!("api_key:hmac:{}", api_key.hash);
         let _: Result<(), _> = redis::cmd("SET")
             .arg(&redis_key)
             .arg(record.to_string())
@@ -352,16 +369,30 @@ pub async fn get_custom_fields(
     responses((status = 204, description = "API Key revoked"))
 )]
 pub async fn revoke_api_key(
+    repo: web::Data<crate::db::TenantRepo>,
     pool: web::Data<sqlx::PgPool>,
+    redis_client: web::Data<redis::Client>,
     path: web::Path<(uuid::Uuid, uuid::Uuid)>,
 ) -> Result<impl actix_web::Responder, crate::errors::TenantError> {
     let (tenant_id, key_id) = path.into_inner();
-    sqlx::query::<sqlx::Postgres>("UPDATE api_keys SET is_active = false WHERE id = $1 AND tenant_id = $2")
-        .bind(key_id)
-        .bind(tenant_id)
-        .execute(pool.get_ref())
+    let revoked_hash = repo
+        .revoke_api_key(pool.as_ref(), &key_id, &tenant_id)
         .await
         .map_err(|e| crate::errors::TenantError::Validation(e.to_string()))?;
+
+    let Some(key_hash) = revoked_hash else {
+        return Err(crate::errors::TenantError::NotFound);
+    };
+
+    // Immediately evict hashed key from Redis so revocation takes effect at once
+    if let Ok(mut conn) = redis_client.get_multiplexed_async_connection().await {
+        let redis_key = format!("api_key:hmac:{}", key_hash);
+        let _: Result<(), _> = redis::cmd("DEL")
+            .arg(&redis_key)
+            .query_async(&mut conn)
+            .await;
+    }
+
     Ok(actix_web::HttpResponse::NoContent().finish())
 }
 
@@ -394,3 +425,19 @@ pub async fn update_agent_profile(
         "message": "Agent profile updated and event published"
     }))
 }
+
+pub async fn get_api_key(
+    repo: web::Data<TenantRepo>,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<(uuid::Uuid, uuid::Uuid)>,
+) -> Result<impl Responder, crate::errors::TenantError> {
+    let (tenant_id, key_id) = path.into_inner();
+
+    match repo.get_api_key_by_id(pool.as_ref(), &key_id, &tenant_id).await {
+        Ok(Some(key)) => Ok(HttpResponse::Ok().json(key.to_response(None))),
+        Ok(None) => Err(crate::errors::TenantError::NotFound),
+        Err(e) => Err(if let sqlx::Error::Database(db_err) = &e { if db_err.constraint() == Some("tenants_slug_key") || db_err.is_unique_violation() { crate::errors::TenantError::Conflict } else { crate::errors::TenantError::Database(e) } } else { crate::errors::TenantError::Database(e) }),
+    }
+}
+
+

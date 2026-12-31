@@ -1,14 +1,4 @@
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use uuid::Uuid;
-use chrono::{DateTime, Utc};
-use std::sync::Arc;
-use tracing::{info, error};
-
-// Events logic is now routed through the legacy wrappers which use `platform::streams::StreamPublisher`.
-
-// Restoring legacy wrapper functions expected by handlers
-use sqlx::PgPool;
+// Events logic is routed through the transactional outbox -> `platform::streams::StreamPublisher`.
 use crate::models::Tenant;
 
 pub async fn publish_tenant_created(

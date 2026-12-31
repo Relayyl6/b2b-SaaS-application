@@ -72,7 +72,9 @@ async fn main() -> std::io::Result<()> {
         .connect(&db_url)
         .await
         .expect("postgres");
-    if let Err(e) = sqlx::migrate!("./migrations").run(&pool).await {
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    if let Err(e) = migrator.run(&pool).await {
         eprintln!("❌ Migration failed: {:?}", e);
         std::process::exit(1);
     }

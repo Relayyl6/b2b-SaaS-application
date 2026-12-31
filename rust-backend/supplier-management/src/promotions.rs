@@ -45,7 +45,7 @@ pub async fn create_promotion(
 
     // ADVANCED LOGIC 1: Conflict & Stackability Resolution Engine
     // If a promotion is not stackable, we must ensure the supplier doesn't already have an active non-stackable promo
-    let mut conflicts_detected = false;
+    let conflicts_detected = false;
     if !req_body.is_stackable {
         let active_conflict_query = r#"
             SELECT id FROM supplier_promotions 
@@ -66,7 +66,6 @@ pub async fn create_promotion(
             
         if !conflicting_ids.is_empty() {
             let ids: Vec<Uuid> = conflicting_ids.into_iter().map(|row| row.0).collect();
-            conflicts_detected = true;
             tracing::warn!("Promo {} conflicts with existing non-stackable promos.", req_body.promo_code);
             return Ok(HttpResponse::Conflict().json(serde_json::json!({
                 "error": "Cannot create overlapping non-stackable promotions for this supplier.",
@@ -114,3 +113,4 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route(web::post().to(create_promotion))
     );
 }
+

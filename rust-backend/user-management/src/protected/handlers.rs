@@ -1,4 +1,4 @@
-use crate::models::{UpdateUserRequest, Users, UserRole, InviteUserRequest, InvitePayload};
+use crate::models::{UpdateUserRequest, Users, UserRole};
 use actix_web::{HttpResponse, web};
 use actix_web::web::ReqData;
 use platform::tenant::TenantContext;
@@ -138,8 +138,11 @@ pub async fn update_user_handler(
                 timestamp: chrono::Utc::now(),
             }).unwrap();
             
-            let _ = platform::streams::insert_outbox_event(&mut tx, "user.updated", event_val).await;
-            tx.commit().await.unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "user.updated", event_val.clone()).await;
+            if let Err(e) = tx.commit().await {
+                return HttpResponse::InternalServerError().body(e.to_string());
+            }
+            redis_pub.publish_async(platform::contracts::events::event_types::USER_UPDATED, event_val);
 
             HttpResponse::Ok().json(serde_json::json!({
                 "message": "user updated successfully",
@@ -225,8 +228,11 @@ pub async fn delete_user_handler(
                 timestamp: chrono::Utc::now(),
             }).unwrap();
 
-            let _ = platform::streams::insert_outbox_event(&mut tx, "user.deleted", event_val).await;
-            tx.commit().await.unwrap();
+            let _ = platform::streams::insert_outbox_event(&mut tx, "user.deleted", event_val.clone()).await;
+            if let Err(e) = tx.commit().await {
+                return HttpResponse::InternalServerError().body(e.to_string());
+            }
+            redis_pub.publish_async(platform::contracts::events::event_types::USER_DELETED, event_val);
 
             HttpResponse::Ok().json(serde_json::json!({"message": "User deactivated successfully"}))
         },

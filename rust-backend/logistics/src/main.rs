@@ -54,7 +54,9 @@ async fn main() -> std::io::Result<()> {
         .await
         .expect("failed to connect postgres");
 
-    if let Err(e) = sqlx::migrate!("./migrations").run(&pool).await {
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    if let Err(e) = migrator.run(&pool).await {
         eprintln!("Migration failed: {e:?}");
         std::process::exit(1);
     }
@@ -69,13 +71,19 @@ async fn main() -> std::io::Result<()> {
         .expect("redis client");
     let redis_client = web::Data::new(raw_redis_client.clone());
 
-    let amqp_addr = env::var("AMQP_ADDR")
-        .unwrap_or_else(|_| "amqp://guest:guest@127.0.0.1:5672/%2f".into());
-    let rabbit_pub = match RabbitPublisher::new(&amqp_addr).await {
-        Ok(p) => web::Data::new(p),
-        Err(e) => {
-            eprintln!("Failed to connect RabbitMQ: {e:?}");
-            std::process::exit(1);
+    let rabbit_pub = match env::var("AMQP_ADDR").or_else(|_| env::var("AMQP_URL")) {
+        Ok(amqp_addr) if !amqp_addr.trim().is_empty() => {
+            match RabbitPublisher::new(&amqp_addr).await {
+                Ok(p) => web::Data::new(p),
+                Err(e) => {
+                    eprintln!("RabbitMQ unreachable ({e:?}); continuing with Redis Streams / noop publisher");
+                    web::Data::new(RabbitPublisher::noop())
+                }
+            }
+        }
+        _ => {
+            eprintln!("AMQP_ADDR not set; continuing without RabbitMQ (MVP mode)");
+            web::Data::new(RabbitPublisher::noop())
         }
     };
 

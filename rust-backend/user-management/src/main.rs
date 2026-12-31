@@ -40,12 +40,14 @@ async fn main() -> std::io::Result<()> {
     let port = env::var("SERVICE_PORT")
         .or_else(|_| env::var("PORT"))
         .unwrap_or_else(|_| "3004".to_string());
-    let jwt_secret = env::var("SECRET").unwrap_or_else(|_| "something".to_string());
+    let _jwt_secret = env::var("SECRET").unwrap_or_else(|_| "something".to_string());
 
     let pool = PgPool::connect(&database_url)
         .await
         .expect("Failed to connect to postgres database");
-    sqlx::migrate!("./migrations")
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator
         .run(&pool)
         .await
         .expect("Migrations Failed");

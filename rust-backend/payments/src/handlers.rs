@@ -24,10 +24,13 @@ use crate::stripe::StripeClient;
 pub async fn create_payment_intent(
     tenant: actix_web::web::ReqData<TenantContext>,
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    _publisher: web::Data<StreamPublisher>,
+    __publisher: web::Data<StreamPublisher>,
     mut req: web::Json<CreatePaymentIntentRequest>,
 ) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
+    if !stripe_client.is_configured() {
+        return Err(PaymentsError::InternalError);
+    }
     let amount_cents = req.amount;
     let currency = req.currency.clone().unwrap_or_else(|| "usd".to_string());
 
@@ -110,10 +113,10 @@ pub async fn get_payment_intent(
 pub async fn mark_payment_succeeded(
     tenant: actix_web::web::ReqData<TenantContext>,
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    publisher: web::Data<StreamPublisher>,
+    _publisher: web::Data<StreamPublisher>,
     path: web::Path<Uuid>,
 ) -> impl Responder {
-    update_status(tenant, db_router, publisher, path.into_inner(), PaymentStatus::Succeeded).await
+    update_status(tenant, db_router, _publisher, path.into_inner(), PaymentStatus::Succeeded).await
 }
 
 #[utoipa::path(
@@ -132,10 +135,10 @@ pub async fn mark_payment_succeeded(
 pub async fn mark_payment_failed(
     tenant: actix_web::web::ReqData<TenantContext>,
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    publisher: web::Data<StreamPublisher>,
+    _publisher: web::Data<StreamPublisher>,
     path: web::Path<Uuid>,
 ) -> impl Responder {
-    update_status(tenant, db_router, publisher, path.into_inner(), PaymentStatus::Failed).await
+    update_status(tenant, db_router, _publisher, path.into_inner(), PaymentStatus::Failed).await
 }
 
 #[utoipa::path(
@@ -152,7 +155,7 @@ pub async fn mark_payment_failed(
 )]
 pub async fn payment_webhook(
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    publisher: web::Data<StreamPublisher>,
+    _publisher: web::Data<StreamPublisher>,
     req: actix_web::HttpRequest,
     body: web::Bytes,
 ) -> impl Responder {
@@ -193,7 +196,7 @@ pub async fn payment_webhook(
 async fn update_status(
     tenant: actix_web::web::ReqData<TenantContext>,
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    publisher: web::Data<StreamPublisher>,
+    _publisher: web::Data<StreamPublisher>,
     id: Uuid,
     status: PaymentStatus,
 ) -> HttpResponse {
@@ -260,7 +263,7 @@ async fn insert_payment_event(tx: &mut Transaction<'_, Postgres>, tenant_id: Uui
 pub async fn refund_payment_endpoint(
     tenant: actix_web::web::ReqData<TenantContext>,
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    publisher: web::Data<StreamPublisher>,
+    _publisher: web::Data<StreamPublisher>,
     path: web::Path<Uuid>,
 ) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
@@ -281,7 +284,7 @@ pub async fn refund_payment_endpoint(
             },
             Err(_) => return Err(PaymentsError::InternalError),
         }
-        Ok(update_status(tenant, db_router, publisher, id, PaymentStatus::Refunded).await)
+        Ok(update_status(tenant, db_router, _publisher, id, PaymentStatus::Refunded).await)
     } else {
         Err(PaymentsError::BadRequest("No provider reference found".to_string()))
     }
@@ -303,7 +306,7 @@ pub async fn refund_payment_endpoint(
 pub async fn transfer_payment_endpoint(
     tenant: actix_web::web::ReqData<TenantContext>,
     db_router: actix_web::web::Data<DynamicPoolRouter>,
-    _publisher: web::Data<StreamPublisher>,
+    __publisher: web::Data<StreamPublisher>,
     path: web::Path<Uuid>,
 ) -> Result<HttpResponse, PaymentsError> {
     let stripe_client = StripeClient::new();
@@ -379,7 +382,7 @@ pub async fn transfer_payment_endpoint(
     responses((status = 200, description = "Webhook received"))
 )]
 pub async fn tenant_billing_webhook(
-    publisher: web::Data<StreamPublisher>,
+    _publisher: web::Data<StreamPublisher>,
     body: web::Json<serde_json::Value>,
 ) -> impl Responder {
     let payload = body.into_inner();
@@ -418,5 +421,6 @@ pub async fn tenant_billing_webhook(
 pub async fn health() -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({"status":"ok","service":"payments"}))
 }
+
 
 

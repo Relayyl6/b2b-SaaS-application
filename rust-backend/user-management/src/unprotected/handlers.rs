@@ -72,7 +72,7 @@ pub async fn sign_up_user(
         // In this case, we have to borrow the DB pool from the repo to query schemas.
         // Wait, repo encapsulates the DB. We can query it via repo.pool.
         let fields_rows = sqlx::query::<sqlx::Postgres>(
-            "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id =  AND entity_type = 'user'"
+            "SELECT entity_type, field_name, field_type, is_required FROM tenant_field_schemas WHERE tenant_id = $1 AND entity_type = 'user'"
         )
         .bind(tenant_id)
         .fetch_all(&repo.pool)
@@ -129,12 +129,12 @@ pub async fn sign_up_user(
                 verify_token,
                 timestamp: chrono::Utc::now(),
             }).unwrap();
-            let _ = platform::streams::insert_outbox_event(&mut tx, "user.created", event_val).await;
+            let _ = platform::streams::insert_outbox_event(&mut tx, "user.created", event_val.clone()).await;
 
             // If the user has a customer-facing role, also emit customer.created
             // so Analytics can hydrate the customers read-model.
             if user.role == crate::models::UserRole::User {
-                let event_val = serde_json::json!({
+                let customer_ev = serde_json::json!({
                     "id": user.id,
                     "tenant_id": user.tenant_id,
                     "name": user.full_name,
@@ -142,10 +142,17 @@ pub async fn sign_up_user(
                     "credit_limit": 0,
                     "total_spent": 0,
                 });
-                let _ = platform::streams::insert_outbox_event(&mut tx, "customer.created", event_val).await;
+                let _ = platform::streams::insert_outbox_event(&mut tx, "customer.created", customer_ev).await;
             }
 
             let _ = tx.commit().await;
+            redis_pub.publish_async(platform::contracts::events::event_types::USER_CREATED, event_val);
+            tracing::info!(
+                tenant_id = %user.tenant_id,
+                user_id = %user.id,
+                peer = ?req.peer_addr(),
+                "User signed up and synced to central event stream"
+            );
 
 
             HttpResponse::Created().json(serde_json::json!({

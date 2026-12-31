@@ -78,7 +78,9 @@ async fn main() -> std::io::Result<()> {
 
     let pool = db::get_db_pool().await;
 
-    sqlx::migrate!("./migrations")
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator
         .run(&pool)
         .await
         .expect("Migrations Failed");

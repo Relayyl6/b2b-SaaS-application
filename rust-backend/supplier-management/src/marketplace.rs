@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use sqlx::PgPool;
 use utoipa::ToSchema;
-use chrono::{DateTime, Utc};
 use platform::tenant::TenantContext;
 
 #[derive(Deserialize, ToSchema)]

@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::redis_pub::RedisPublisher;
+use platform::middleware::RequirePermission;
 use platform::tenant::TenantContext;
 
 use crate::models::{
@@ -770,13 +771,25 @@ mod tests {
 
 #[allow(dead_code)]
 pub fn configure(cfg: &mut actix_web::web::ServiceConfig) {
-    cfg.service(create_order);
-    cfg.service(create_cart);
-    cfg.service(add_cart_item);
-    cfg.service(get_order);
-    cfg.service(update_status);
-    cfg.service(delete_order);
+    // ── Orders (write-scoped) ──────────────────────────────────────────────────
+    cfg.service(
+        web::scope("")
+            .wrap(RequirePermission::new("orders:write"))
+            .service(create_order)
+            .service(update_status)
+            .service(delete_order)
+            .service(create_cart)
+            .service(add_cart_item)
+    );
+
+    // ── Orders (read-scoped) ───────────────────────────────────────────────────
+    cfg.service(
+        web::scope("")
+            .wrap(RequirePermission::new("orders:read"))
+            .service(get_order)
+    );
 }
+
 
 #[utoipa::path(
     post,

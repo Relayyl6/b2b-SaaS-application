@@ -11,10 +11,14 @@ const RABBIT_TIMEOUT_MS: u64 = 500;
 
 #[derive(Clone)]
 pub struct RabbitPublisher {
-    channel: lapin::Channel,
+    channel: Option<lapin::Channel>,
 }
 
 impl RabbitPublisher {
+    pub fn noop() -> Self {
+        Self { channel: None }
+    }
+
     pub async fn new(amqp_addr: &str) -> Result<Self, lapin::Error> {
         let conn = Connection::connect(amqp_addr, ConnectionProperties::default()).await?;
         let channel = conn.create_channel().await?;
@@ -29,11 +33,14 @@ impl RabbitPublisher {
                 FieldTable::default(),
             )
             .await?;
-        Ok(Self { channel })
+        Ok(Self { channel: Some(channel) })
     }
 
-    /// Publishes logistics events to the analytics topic exchange.
+    /// Publishes logistics events to the analytics topic exchange (no-op if RabbitMQ disabled).
     pub async fn publish_event(&self, event: &LogisticsEvent) -> Result<(), lapin::Error> {
+        let Some(ref channel) = self.channel else {
+            return Ok(());
+        };
         let future = async {
             let payload = serde_json::to_vec(event)
                 .map_err(|e| lapin::Error::from(std::io::Error::other(e.to_string())))?;
@@ -42,7 +49,7 @@ impl RabbitPublisher {
                 "x-tenant-id".into(),
                 lapin::types::AMQPValue::LongString(event.tenant_id.to_string().into()),
             );
-            let confirm = self.channel
+            let confirm = channel
                 .basic_publish(
                     "analytics_events_topic",
                     &event.event_type,

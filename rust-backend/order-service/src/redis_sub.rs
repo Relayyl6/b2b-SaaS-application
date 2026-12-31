@@ -215,6 +215,7 @@ async fn handle_event(
     };
 
     match event_type {
+        "payment.failed" => update_order_failed_event(pool, redis_pub, event).await,
         "payment.success" => {
             if let Some(order_id) = event.order_id {
                 update_saga_state(pool, redis_pub, order_id, Some("success"), None).await?;
@@ -303,3 +304,4 @@ async fn handle_logistics_event(
 
     Ok(())
 }
+

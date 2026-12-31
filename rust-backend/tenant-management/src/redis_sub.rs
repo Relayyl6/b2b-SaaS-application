@@ -1,14 +1,13 @@
-use serde_json::Value;
 use sqlx::PgPool;
 use std::env;
 use platform::rabbitmq;
-use tracing::{info, error, warn};
+use tracing::{info, error};
 
 pub async fn listen_to_events(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let amqp_url = env::var("RABBITMQ_URL").unwrap_or_else(|_| "amqp://guest:guest@localhost:5672".to_string());
-    let consumer = env::var("CONSUMER_NAME").unwrap_or_else(|_| "tenant-management-1".to_string());
+    let _consumer = env::var("CONSUMER_NAME").unwrap_or_else(|_| "tenant-management-1".to_string());
     
-    let events = &["tenant.subscription.updated"];
+    let _events = &["tenant.subscription.updated"];
 
     rabbitmq::consume_events(
         &amqp_url,
