@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Stripe Design Tokens */
+    --background: 210 33% 98%; /* #f6f9fc canvas-soft */
+    --foreground: 210 65% 15%; /* #0d253d ink */
+    --card: 0 0% 100%; /* #ffffff canvas */
+    --card-foreground: 210 65% 15%; /* #0d253d ink */
+    --popover: 0 0% 100%;
+    --popover-foreground: 210 65% 15%;
+    --primary: 248 98% 61%; /* #533afd primary */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 238 50% 22%; /* #1c1e54 brand-dark-900 */
+    --secondary-foreground: 0 0% 100%;
+    --muted: 210 33% 98%; /* #f6f9fc canvas-soft */
+    --muted-foreground: 216 17% 47%; /* #64748d ink-mute */
+    --accent: 210 33% 98%;
+    --accent-foreground: 210 65% 15%;
+    --destructive: 341 82% 53%; /* #ea2261 ruby */
+    --destructive-foreground: 0 0% 100%;
+    --border: 213 27% 91%; /* #e3e8ee hairline */
+    --input: 210 45% 76%; /* #a8c3de hairline-input */
+    --ring: 248 98% 61%; /* #533afd primary */
+    --radius: 0.5rem;
+    --pill: 9999px;
+  }
+
+  .dark {
+    --background: 240 10% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 240 10% 3.9%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 10% 3.9%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 248 98% 61%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 3.7% 15.9%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 3.7% 15.9%;
+    --muted-foreground: 240 5% 64.9%;
+    --accent: 240 3.7% 15.9%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 342.8 75.3% 45.1%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 3.7% 15.9%;
+    --input: 240 3.7% 15.9%;
+    --ring: 248 98% 61%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+}
