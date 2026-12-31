@@ -1,0 +1,81 @@
+name: Production Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  AWS_REGION: us-east-1
+  # The IAM role that GitHub Actions will assume to deploy to AWS securely (OIDC)
+  AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy Microservices
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # Required for AWS OIDC authentication
+      contents: read
+
+    strategy:
+      # Matrix build: This tells GitHub to run 11 concurrent jobs, 
+      # compiling and pushing every microservice simultaneously!
+      matrix:
+        service: 
+          - api-gateway
+          - order-service
+          - inventory-service
+          - analytics
+          - payments
+          - product-catalog
+          - logistics
+          - supplier-management
+          - notifications
+          - user-management
+          - tenant-management
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and Push to ECR
+        uses: docker/build-push-action@v5
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: b2b-commerce-${{ matrix.service }}
+          IMAGE_TAG: ${{ github.sha }}
+        with:
+          context: ./rust-backend
+          file: ./rust-backend/Dockerfile
+          push: true
+          build-args: |
+            SERVICE_NAME=${{ matrix.service }}
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:latest
+          # This connects to the cargo-chef caching in our Dockerfile, 
+          # making subsequent CI builds exponentially faster.
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Deploy to ECS
+        run: |
+          # Tells AWS ECS to pull the newly built image and restart the containers with zero downtime
+          aws ecs update-service \
+            --cluster b2b-commerce-cluster \
+            --service ${{ matrix.service }} \
+            --force-new-deployment
