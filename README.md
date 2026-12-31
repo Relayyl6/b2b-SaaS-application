@@ -36,7 +36,7 @@ For more detailed design principles and UI instructions, refer to `AGENTS.md` an
 
 ## Pricing Tiers: Free vs Growth vs Enterprise
 
-The CaaS platform enforces strict multi-tenant boundaries and dynamically assigns resources based on the tenant's subscribed tier:
+The Fabric platform enforces strict multi-tenant boundaries and dynamically assigns resources based on the tenant's subscribed tier:
 
 ### 1. Free Tier
 - **Database Architecture:** Uses the **Shared PostgreSQL Connection Pool**. All Free tier merchants reside in the shared physical database schema, isolated entirely via Row-Level Security (RLS) and logical 	enant_id application segregation.

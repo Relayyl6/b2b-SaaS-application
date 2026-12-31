@@ -9,9 +9,15 @@ Cargo.lock
 .idea/
 .vscode/
 
-# Environment Variables (Security)
+# Environment Variables & Cryptographic Material (Security)
 **/.env
 **/.env.*
+**/*.pem
+**/*.key
+**/*.pub
+**/*.p12
+**/*.pfx
+**/jwks.json
 
 # OS & Temp Files
 **/.DS_Store

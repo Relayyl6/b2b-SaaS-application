@@ -59,3 +59,32 @@ node_modules/
 jwks.json
 *.key
 *.pub
+
+# Frontend build artifacts & caches
+.next/
+**/.next/
+.docusaurus/
+**/.docusaurus/
+.turbo/
+**/.turbo/
+.vercel/
+**/.vercel/
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# Rust & binary build caveats
+*.pdb
+**/*.pdb
+*.exe
+**/*.exe
+*.dll
+**/*.dll
+__pycache__/
+**/__pycache__/
+*.pyc
+**/*.pyc
+
+# Ephemeral scratch & password files
+*.pw
+**/*.pw
+**/scratch/
