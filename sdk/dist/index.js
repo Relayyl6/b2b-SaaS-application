@@ -16,3 +16,17 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
 Object.defineProperty(exports, "__esModule", { value: true });
 __exportStar(require("./types"), exports);
 __exportStar(require("./client"), exports);
+__exportStar(require("./crm_client"), exports);
+__exportStar(require("./catalog_client"), exports);
+__exportStar(require("./orders_client"), exports);
+__exportStar(require("./sdk"), exports);
+__exportStar(require("./inventory_client"), exports);
+__exportStar(require("./sales_client"), exports);
+__exportStar(require("./rfq_client"), exports);
+__exportStar(require("./growth_client"), exports);
+__exportStar(require("./data_client"), exports);
+__exportStar(require("./commerce_client"), exports);
+__exportStar(require("./infra_client"), exports);
+__exportStar(require("./security_client"), exports);
+__exportStar(require("./analytics_client"), exports);
+__exportStar(require("./webhook_client"), exports);

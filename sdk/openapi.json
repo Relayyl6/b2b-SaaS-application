@@ -1,0 +1,5942 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "analytics",
+    "description": "",
+    "license": {
+      "name": "UNLICENSED"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/analytics": {
+      "get": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "get_analytics",
+        "parameters": [
+          {
+            "name": "metric",
+            "in": "query",
+            "description": "Metric name",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "Time window",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "group_by",
+            "in": "query",
+            "description": "Group by field",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "aggregate_field",
+            "in": "query",
+            "description": "Aggregate field",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "nullable": true
+            }
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "description": "Order by field",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Analytics results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "post_analytics",
+        "requestBody": {
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyticsRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Analytics results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/churn/risk": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_get_churn_risk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGetChurnRiskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Churn risk evaluated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGetChurnRiskResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/demand/forecast": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_get_demand_forecast",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGetDemandForecastRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Demand forecast generated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGetDemandForecastResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/fraud/evaluate": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_evaluate_fraud_risk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiEvaluateFraudRiskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Fraud risk evaluated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiEvaluateFraudRiskResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/image/score": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_score_image_quality",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiScoreImageQualityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Image quality scored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiScoreImageQualityResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/inventory/forecast": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_get_inventory_forecast",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGetInventoryForecastRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Inventory forecast",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGetInventoryForecastResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/marketing/abandonment-action": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_evaluate_abandonment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiEvaluateAbandonmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Abandonment action evaluated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiEvaluateAbandonmentResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/pricing/dynamic": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_get_dynamic_price",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGetDynamicPriceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dynamic price result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGetDynamicPriceResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/procurement/generate-pos": {
+      "post": {
+        "tags": [
+          "handlers::procurement_handlers"
+        ],
+        "operationId": "ai_generate_pos",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeneratePosRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "No items need reordering"
+          },
+          "201": {
+            "description": "PO queued for transmission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratePosResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid urgency value"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/recommendations": {
+      "get": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_get_recommendations",
+        "requestBody": {
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGetRecommendationsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Recommendations retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGetRecommendationsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/sales/score-lead": {
+      "post": {
+        "tags": [
+          "crate::handlers::lead_scoring"
+        ],
+        "summary": "POST /api/v1/ai/sales/score-lead",
+        "description": "Accepts a company domain and recent page-view count, enriches with\nhistorical CRM data from Postgres and live clickstream data from Redis,\ncomputes a weighted lead score, persists the result, and returns the\nfull scoring breakdown to the caller.",
+        "operationId": "score_lead",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScoreLeadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Lead scored successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreLeadResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/search/semantic": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_semantic_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSemanticSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Semantic search results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSemanticSearchResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/support/categories": {
+      "get": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "list_support_categories",
+        "responses": {
+          "200": {
+            "description": "List of support categories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TicketCategory"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/support/category": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "create_support_category",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketCategory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Category created successfully"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/support/triage": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "ai_support_triage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSupportTriageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successfully triaged support ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSupportTriageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/support/triage/analytics": {
+      "get": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "get_triage_analytics",
+        "responses": {
+          "200": {
+            "description": "Triage analytics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageAnalyticsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/support/triage/webhook": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "triage_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook processed successfully"
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/cross-sells": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "catalog_get_cross_sells",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogGetCrossSellsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Cross-sells retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CrossSellItem"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/image/tag": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "catalog_auto_tag_image",
+        "requestBody": {
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogAutoTagImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Image tagged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CvServiceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/index/personalized": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "catalog_build_personalized_index",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogBuildPersonalizedIndexRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Personalized index built",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogBuildPersonalizedIndexResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/partitioning/configure": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "catalog_configure_partitioning",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogConfigurePartitioningRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Partitioning configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogConfigurePartitioningResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/search/semantic": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "catalog_semantic_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSemanticSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Semantic search completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSearchResultEnhanced"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs": {
+      "get": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "list_rfqs",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "description": "Filter by account",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter by status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "description": "From date (ISO 8601)",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "description": "To date (ISO 8601)",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (max 100)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "nullable": true
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Page offset",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of RFQs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RfqRequest"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "create_rfq",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRfqRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "RFQ created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/quotes/{quote_id}/accept": {
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "accept_quote",
+        "parameters": [
+          {
+            "name": "quote_id",
+            "in": "path",
+            "description": "Quote ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Quote accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqQuote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/quotes/{quote_id}/submit": {
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "submit_quote",
+        "parameters": [
+          {
+            "name": "quote_id",
+            "in": "path",
+            "description": "Quote ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Quote submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqQuote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/{rfq_id}": {
+      "get": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "get_rfq",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "RFQ details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "update_rfq",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRfqRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "RFQ updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Only draft RFQs can be updated"
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/{rfq_id}/approve": {
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "approve_rfq",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "RFQ approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/{rfq_id}/audit-log": {
+      "get": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "get_audit_log",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Audit log entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RfqAuditLog"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/{rfq_id}/cancel": {
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "cancel_rfq",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "RFQ cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/{rfq_id}/quotes": {
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "create_quote",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateQuoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Quote created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqQuote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/{rfq_id}/reject": {
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "reject_rfq",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "RFQ rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/commerce/rfqs/{rfq_id}/submit": {
+      "post": {
+        "tags": [
+          "handlers::rfq_handlers"
+        ],
+        "operationId": "submit_rfq",
+        "parameters": [
+          {
+            "name": "rfq_id",
+            "in": "path",
+            "description": "RFQ ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "RFQ submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RfqRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/crm/cart/recovery": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "crm_trigger_cart_recovery",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmTriggerCartRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Cart recovery triggered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmTriggerCartRecoveryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/crm/churn/predict": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "crm_predict_churn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmPredictChurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Churn predicted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmPredictChurnResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/crm/contract/alert": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "crm_setup_contract_alert",
+        "requestBody": {
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmSetupContractAlertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Contract alert setup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmSetupContractAlertResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/crm/lead/calculate": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "crm_calculate_lead_score",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmCalculateLeadScoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Lead score calculated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmLeadScoreResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/crm/lead/score": {
+      "post": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "crm_score_lead",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmCalculateLeadScoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Lead scored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmLeadScoreResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/catalog/3d-asset/generate": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "catalog_generate_3d_asset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogGenerate3DAssetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogGenerate3DAssetResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/catalog/3d-asset/list": {
+      "get": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "catalog_list_3d_assets",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/catalog/3d-asset/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "catalog_cancel_3d_asset_generation",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/catalog/3d-asset/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "catalog_retry_3d_asset",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/catalog/3d-asset/{job_id}/status": {
+      "get": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "catalog_get_3d_asset_status",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/crm/csat/analyze": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "crm_analyze_csat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmAnalyzeCsatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmAnalyzeCsatResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/crm/net-terms/adjust": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "crm_adjust_net_terms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmAdjustNetTermsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmAdjustNetTermsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/crm/sync/trigger": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "crm_trigger_sync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmTriggerSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmTriggerSyncResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/crm/wallet/credit": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "crm_issue_wallet_credit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmIssueWalletCreditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmIssueWalletCreditResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v3/growth/campaigns/launch": {
+      "post": {
+        "tags": [
+          "handlers::crm_enhanced"
+        ],
+        "operationId": "growth_launch_campaign",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrowthLaunchCampaignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrowthLaunchCampaignResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "handlers"
+        ],
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Service is healthy"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AbandonmentAction": {
+        "type": "string",
+        "enum": [
+          "Email",
+          "Sms",
+          "PushNotification",
+          "InAppNotification",
+          "NoAction"
+        ]
+      },
+      "ActionDetails": {
+        "type": "object",
+        "required": [
+          "delay_minutes",
+          "message_template",
+          "channel",
+          "priority",
+          "expires_at"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "delay_minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "discount_code": {
+            "type": "string",
+            "nullable": true
+          },
+          "discount_percentage": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message_template": {
+            "type": "string"
+          },
+          "offer_details": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OfferDetails"
+              }
+            ],
+            "nullable": true
+          },
+          "priority": {
+            "type": "string"
+          }
+        }
+      },
+      "AiEvaluateAbandonmentRequest": {
+        "type": "object",
+        "required": [
+          "cart_id"
+        ],
+        "properties": {
+          "abandoned_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "cart_id": {
+            "type": "string"
+          },
+          "cart_value": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "customer_email": {
+            "type": "string",
+            "nullable": true
+          },
+          "customer_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "customer_phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "device_type": {
+            "type": "string",
+            "nullable": true
+          },
+          "item_count": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "previous_visits": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "session_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "utm_source": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AiEvaluateAbandonmentResponse": {
+        "type": "object",
+        "required": [
+          "action",
+          "action_details",
+          "confidence",
+          "model_version",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/AbandonmentAction"
+          },
+          "action_details": {
+            "$ref": "#/components/schemas/ActionDetails"
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "model_version": {
+            "type": "string"
+          }
+        }
+      },
+      "AiEvaluateFraudRiskRequest": {
+        "type": "object",
+        "required": [
+          "order_id"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          }
+        }
+      },
+      "AiEvaluateFraudRiskResponse": {
+        "type": "object",
+        "required": [
+          "order_id",
+          "fraud_score",
+          "risk_level",
+          "confidence",
+          "risk_factors",
+          "model_version",
+          "recommendations",
+          "investigation_needed",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "fraud_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "investigation_needed": {
+            "type": "boolean"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "order_id": {
+            "type": "string"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risk_factors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FraudRiskFactor"
+            }
+          },
+          "risk_level": {
+            "type": "string"
+          }
+        }
+      },
+      "AiGeneratedPo": {
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "supplier_id",
+          "total_estimated_cost",
+          "status",
+          "urgency",
+          "line_items",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "external_po_ref": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "line_items": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string"
+          },
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total_estimated_cost": {
+            "type": "number",
+            "format": "double"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "urgency": {
+            "type": "string"
+          }
+        }
+      },
+      "AiGetChurnRiskRequest": {
+        "type": "object",
+        "required": [
+          "company_id"
+        ],
+        "properties": {
+          "company_id": {
+            "type": "string"
+          },
+          "time_window_days": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        }
+      },
+      "AiGetChurnRiskResponse": {
+        "type": "object",
+        "required": [
+          "company_id",
+          "churn_probability",
+          "risk_level",
+          "risk_factors",
+          "confidence",
+          "model_version",
+          "recommendations",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "churn_probability": {
+            "type": "number",
+            "format": "double"
+          },
+          "company_id": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risk_factors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChurnRiskFactor"
+            }
+          },
+          "risk_level": {
+            "type": "string"
+          }
+        }
+      },
+      "AiGetDemandForecastRequest": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "confidence_level": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "granularity": {
+            "type": "string",
+            "nullable": true
+          },
+          "horizon_days": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "include_history": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AiGetDemandForecastResponse": {
+        "type": "object",
+        "required": [
+          "category_id",
+          "projected_sales",
+          "confidence_interval_lower",
+          "confidence_interval_upper",
+          "confidence",
+          "seasonality_factor",
+          "trend_direction",
+          "growth_rate",
+          "model_version",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "confidence_interval_lower": {
+            "type": "number",
+            "format": "double"
+          },
+          "confidence_interval_upper": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "growth_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "historical_data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoricalPoint"
+            },
+            "nullable": true
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "projected_sales": {
+            "type": "number",
+            "format": "double"
+          },
+          "seasonality_factor": {
+            "type": "number",
+            "format": "double"
+          },
+          "trend_direction": {
+            "type": "string"
+          }
+        }
+      },
+      "AiGetDynamicPriceRequest": {
+        "type": "object",
+        "required": [
+          "product_id"
+        ],
+        "properties": {
+          "competitive_price": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "customer_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "customer_segment": {
+            "type": "string",
+            "nullable": true
+          },
+          "demand_score": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "seasonality_factor": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        }
+      },
+      "AiGetDynamicPriceResponse": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "recommended_price",
+          "original_price",
+          "price_range_min",
+          "price_range_max",
+          "confidence",
+          "pricing_strategy",
+          "factors_considered",
+          "model_version",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "factors_considered": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricingFactor"
+            }
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "original_price": {
+            "type": "number",
+            "format": "double"
+          },
+          "price_range_max": {
+            "type": "number",
+            "format": "double"
+          },
+          "price_range_min": {
+            "type": "number",
+            "format": "double"
+          },
+          "pricing_strategy": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "recommended_price": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "AiGetInventoryForecastRequest": {
+        "type": "object",
+        "required": [
+          "sku"
+        ],
+        "properties": {
+          "confidence_level": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "horizon_days": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "include_reorder_points": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "sku": {
+            "type": "string"
+          }
+        }
+      },
+      "AiGetInventoryForecastResponse": {
+        "type": "object",
+        "required": [
+          "sku",
+          "forecasted_demand",
+          "confidence_interval",
+          "model_version",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "confidence_interval": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "days_of_inventory": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "forecasted_demand": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lead_time_demand": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "reorder_point": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "safety_stock": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "sku": {
+            "type": "string"
+          }
+        }
+      },
+      "AiGetRecommendationsRequest": {
+        "type": "object",
+        "required": [
+          "product_id"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_history": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "AiGetRecommendationsResponse": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "recommendations",
+          "confidence",
+          "model_version",
+          "strategy",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecommendedProduct"
+            }
+          },
+          "strategy": {
+            "type": "string"
+          }
+        }
+      },
+      "AiScoreImageQualityRequest": {
+        "type": "object",
+        "required": [
+          "image_url",
+          "image_type"
+        ],
+        "properties": {
+          "image_type": {
+            "type": "string"
+          },
+          "image_url": {
+            "type": "string"
+          }
+        }
+      },
+      "AiScoreImageQualityResponse": {
+        "type": "object",
+        "required": [
+          "image_url",
+          "quality_score",
+          "issues",
+          "recommendations",
+          "model_version",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "image_url": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageIssue"
+            }
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "quality_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AiSemanticSearchRequest": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "nullable": true
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "include_metadata": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "min_score": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "AiSemanticSearchResponse": {
+        "type": "object",
+        "required": [
+          "results",
+          "total",
+          "query",
+          "model_version",
+          "execution_time_ms",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "execution_time_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiSemanticSearchResult"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AiSemanticSearchResult": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "score"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "nullable": true
+          },
+          "image_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "AiSupportTriageRequest": {
+        "type": "object",
+        "required": [
+          "ticket_body"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInfo"
+            },
+            "nullable": true
+          },
+          "customer_history": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TriageCustomerHistory"
+              }
+            ],
+            "nullable": true
+          },
+          "customer_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "language": {
+            "type": "string",
+            "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "nullable": true
+          },
+          "ticket_body": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AiSupportTriageResponse": {
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "category",
+          "priority",
+          "assigned_team",
+          "confidence",
+          "sla_deadline",
+          "matched_keywords",
+          "sentiment_analysis",
+          "satisfaction_score",
+          "model_version",
+          "generated_at",
+          "processing_time_ms"
+        ],
+        "properties": {
+          "assigned_agent": {
+            "type": "string",
+            "nullable": true
+          },
+          "assigned_team": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "matched_keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "processing_time_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "satisfaction_score": {
+            "$ref": "#/components/schemas/SatisfactionScore"
+          },
+          "sentiment_analysis": {
+            "$ref": "#/components/schemas/TriageSentimentAnalysis"
+          },
+          "sla_deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sub_category": {
+            "type": "string",
+            "nullable": true
+          },
+          "suggested_response": {
+            "type": "string",
+            "nullable": true
+          },
+          "ticket_id": {
+            "type": "string"
+          }
+        }
+      },
+      "AnalyticsEvent": {
+        "type": "object",
+        "required": [
+          "event_type"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "category": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "low_stock_threshold": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "price": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "quantity_change": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "reservation_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "AnalyticsRequestBody": {
+        "type": "object",
+        "properties": {
+          "aggregate_field": {
+            "type": "string",
+            "nullable": true
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "group_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "metric": {
+            "type": "string",
+            "nullable": true
+          },
+          "order_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "window": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AnalyticsRequestQuery": {
+        "type": "object",
+        "required": [
+          "metric",
+          "filters"
+        ],
+        "properties": {
+          "aggregate_field": {
+            "type": "string",
+            "nullable": true
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "group_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "metric": {
+            "type": "string"
+          },
+          "order_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "window": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AttachmentInfo": {
+        "type": "object",
+        "required": [
+          "filename",
+          "file_type",
+          "size"
+        ],
+        "properties": {
+          "file_type": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "url": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "Catalog3DAssetJobStatusResponse": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "product_id",
+          "status",
+          "progress",
+          "created_at",
+          "metadata",
+          "cached"
+        ],
+        "properties": {
+          "asset_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error_message": {
+            "type": "string",
+            "nullable": true
+          },
+          "estimated_completion": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "metadata": {},
+          "preview_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "number",
+            "format": "double"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "thumbnail_url": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "Catalog3DDimensions": {
+        "type": "object",
+        "required": [
+          "width",
+          "height",
+          "depth"
+        ],
+        "properties": {
+          "depth": {
+            "type": "number",
+            "format": "double"
+          },
+          "height": {
+            "type": "number",
+            "format": "double"
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "width": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CatalogAutoTagImageRequest": {
+        "type": "object",
+        "required": [
+          "image_url"
+        ],
+        "properties": {
+          "confidence_threshold": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "image_url": {
+            "type": "string"
+          },
+          "include_attributes": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "possible_categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CatalogBuildPersonalizedIndexRequest": {
+        "type": "object",
+        "required": [
+          "buyer_group",
+          "tenant_id"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "nullable": true
+          },
+          "buyer_group": {
+            "type": "string"
+          },
+          "max_items": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "refresh": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "tenant_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CatalogBuildPersonalizedIndexResponse": {
+        "type": "object",
+        "required": [
+          "index_id",
+          "buyer_group",
+          "status",
+          "item_count",
+          "algorithm",
+          "estimated_completion",
+          "generated_at"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "buyer_group": {
+            "type": "string"
+          },
+          "estimated_completion": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "index_id": {
+            "type": "string"
+          },
+          "item_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CatalogConfigurePartitioningRequest": {
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "strategy",
+          "partitions"
+        ],
+        "properties": {
+          "partition_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "partitions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "table_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenant_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CatalogConfigurePartitioningResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "job_id",
+          "strategy",
+          "partitions",
+          "estimated_completion",
+          "generated_at"
+        ],
+        "properties": {
+          "estimated_completion": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "partitions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          }
+        }
+      },
+      "CatalogGenerate3DAssetRequest": {
+        "type": "object",
+        "required": [
+          "product_id"
+        ],
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "nullable": true
+          },
+          "color": {
+            "type": "string",
+            "nullable": true
+          },
+          "dimensions": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Catalog3DDimensions"
+              }
+            ],
+            "nullable": true
+          },
+          "include_preview": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "material": {
+            "type": "string",
+            "nullable": true
+          },
+          "priority": {
+            "type": "string",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "string",
+            "nullable": true
+          },
+          "style": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CatalogGenerate3DAssetResponse": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "product_id",
+          "asset_type",
+          "quality",
+          "status",
+          "estimated_time",
+          "estimated_completion",
+          "model_version",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "asset_type": {
+            "type": "string"
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "estimated_completion": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "estimated_time": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "preview_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "queue_position": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CatalogGetCrossSellsRequest": {
+        "type": "object",
+        "required": [
+          "product_id"
+        ],
+        "properties": {
+          "include_details": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CatalogImageAttributes": {
+        "type": "object",
+        "required": [
+          "material",
+          "type"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string",
+            "nullable": true
+          },
+          "color": {
+            "type": "string",
+            "nullable": true
+          },
+          "condition": {
+            "type": "string",
+            "nullable": true
+          },
+          "material": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string",
+            "nullable": true
+          },
+          "style": {
+            "type": "string",
+            "nullable": true
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
+      "CatalogSearchResultEnhanced": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "score",
+          "category",
+          "price",
+          "in_stock"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "image_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "in_stock": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number",
+            "format": "double"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "rating": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          },
+          "supplier_name": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CategoryCreatedResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "created_at",
+          "message"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "ChurnRiskFactor": {
+        "type": "object",
+        "required": [
+          "factor",
+          "impact",
+          "description",
+          "action_items"
+        ],
+        "properties": {
+          "action_items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "factor": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CreateQuoteItemRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "quantity",
+          "unit_price_cents"
+        ],
+        "properties": {
+          "discount_percentage": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "rfq_line_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "tax_rate": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CreateQuoteRequest": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "delivery_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateQuoteItemRequest"
+            }
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "payment_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "vendor_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "CreateRfqLineItemRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "quantity",
+          "unit_price_cents"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "discount_percentage": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "tax_rate": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CreateRfqRequest": {
+        "type": "object",
+        "required": [
+          "line_items",
+          "currency"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "billing_address": {
+            "nullable": true
+          },
+          "currency": {
+            "type": "string"
+          },
+          "delivery_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "line_items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateRfqLineItemRequest"
+            }
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "payment_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "required_delivery_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "shipping_address": {
+            "nullable": true
+          },
+          "target_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "CrmAdjustNetTermsRequest": {
+        "type": "object",
+        "required": [
+          "customer_id",
+          "current_terms",
+          "requested_terms",
+          "reason"
+        ],
+        "properties": {
+          "current_terms": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "justification": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requested_terms": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "supporting_docs": {
+            "nullable": true
+          }
+        }
+      },
+      "CrmAdjustNetTermsResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "customer_id",
+          "current_terms",
+          "requested_terms",
+          "status",
+          "approval_status",
+          "created_at"
+        ],
+        "properties": {
+          "approval_status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current_terms": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "estimated_review_time": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "requested_terms": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmAggregateChurnResponse": {
+        "type": "object",
+        "required": [
+          "total_customers",
+          "active_customers",
+          "inactive_customers",
+          "overall_churn_risk",
+          "avg_days_since_order",
+          "risk_level",
+          "generated_at"
+        ],
+        "properties": {
+          "active_customers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "avg_days_since_order": {
+            "type": "number",
+            "format": "double"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "inactive_customers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "overall_churn_risk": {
+            "type": "number",
+            "format": "double"
+          },
+          "risk_level": {
+            "type": "string"
+          },
+          "total_customers": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CrmAnalyzeCsatRequest": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "date_range": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DateRangeFilter"
+              }
+            ],
+            "nullable": true
+          },
+          "include_trends": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
+      },
+      "CrmAnalyzeCsatResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "average_score",
+          "total_surveys",
+          "distribution",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "average_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "customer_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "distribution": {
+            "$ref": "#/components/schemas/CsatDistribution"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "sentiment_analysis": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SentimentAnalysis"
+              }
+            ],
+            "nullable": true
+          },
+          "total_surveys": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "trends": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CsatTrends"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "CrmCalculateLeadScoreRequest": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "user_id",
+          "recalculate"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "recalculate": {
+            "type": "boolean"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmChurnFactor": {
+        "type": "object",
+        "required": [
+          "factor",
+          "impact",
+          "description",
+          "action_items"
+        ],
+        "properties": {
+          "action_items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "factor": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CrmIssueWalletCreditRequest": {
+        "type": "object",
+        "required": [
+          "customer_id",
+          "amount",
+          "reason"
+        ],
+        "properties": {
+          "amount": {
+            "type": "number",
+            "format": "double"
+          },
+          "currency": {
+            "type": "string",
+            "nullable": true
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "expiry_days": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CrmIssueWalletCreditResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "customer_id",
+          "amount",
+          "currency",
+          "status",
+          "balance_after",
+          "created_at"
+        ],
+        "properties": {
+          "amount": {
+            "type": "number",
+            "format": "double"
+          },
+          "balance_after": {
+            "type": "number",
+            "format": "double"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmLeadScoreResponse": {
+        "type": "object",
+        "required": [
+          "customer_id",
+          "score",
+          "probability",
+          "status",
+          "components",
+          "metrics",
+          "recommendations",
+          "generated_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "components": {
+            "$ref": "#/components/schemas/LeadScoreComponents"
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/LeadScoreMetrics"
+          },
+          "probability": {
+            "type": "number",
+            "format": "double"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmPredictChurnRequest": {
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "time_window_days": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        }
+      },
+      "CrmPredictChurnResponse": {
+        "type": "object",
+        "required": [
+          "customer_id",
+          "churn_probability",
+          "risk_level",
+          "risk_factors",
+          "confidence",
+          "recommendations",
+          "generated_at"
+        ],
+        "properties": {
+          "churn_probability": {
+            "type": "number",
+            "format": "double"
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risk_factors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CrmChurnFactor"
+            }
+          },
+          "risk_level": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmSetupContractAlertRequest": {
+        "type": "object",
+        "required": [
+          "contract_id",
+          "alert_type",
+          "threshold",
+          "frequency",
+          "notification_channels"
+        ],
+        "properties": {
+          "alert_type": {
+            "type": "string"
+          },
+          "contract_id": {
+            "type": "string"
+          },
+          "days_warning": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "frequency": {
+            "type": "string"
+          },
+          "notification_channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CrmSetupContractAlertResponse": {
+        "type": "object",
+        "required": [
+          "alert_id",
+          "contract_id",
+          "alert_type",
+          "threshold",
+          "status",
+          "next_check",
+          "notification_channels",
+          "created_at"
+        ],
+        "properties": {
+          "alert_id": {
+            "type": "string"
+          },
+          "alert_type": {
+            "type": "string"
+          },
+          "contract_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_check": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "notification_channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CrmTriggerCartRecoveryRequest": {
+        "type": "object",
+        "required": [
+          "cart_id",
+          "customer_id"
+        ],
+        "properties": {
+          "cart_id": {
+            "type": "string"
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "discount_percentage": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "recovery_type": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CrmTriggerCartRecoveryResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "recovery_type",
+          "scheduled_at"
+        ],
+        "properties": {
+          "estimated_value": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "recovery_type": {
+            "type": "string"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmTriggerSyncRequest": {
+        "type": "object",
+        "required": [
+          "sync_type"
+        ],
+        "properties": {
+          "batch_size": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "full_sync": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "nullable": true
+          },
+          "sync_type": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmTriggerSyncResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "sync_type",
+          "status",
+          "progress",
+          "total_records",
+          "processed_records",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "estimated_completion": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "processed_records": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "progress": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "sync_type": {
+            "type": "string"
+          },
+          "total_records": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CrossSellItem": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "price",
+          "score",
+          "reason",
+          "in_stock"
+        ],
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "in_stock": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number",
+            "format": "double"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CsatDistribution": {
+        "type": "object",
+        "required": [
+          "excellent",
+          "good",
+          "average",
+          "poor",
+          "terrible"
+        ],
+        "properties": {
+          "average": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "excellent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "good": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "poor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "terrible": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CsatTrends": {
+        "type": "object",
+        "required": [
+          "monthly",
+          "direction",
+          "change_percentage"
+        ],
+        "properties": {
+          "change_percentage": {
+            "type": "number",
+            "format": "double"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "monthly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonthlyCsat"
+            }
+          }
+        }
+      },
+      "CvServiceResponse": {
+        "type": "object",
+        "properties": {
+          "brand": {
+            "type": "string",
+            "nullable": true
+          },
+          "category": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "nullable": true
+          },
+          "condition": {
+            "type": "string",
+            "nullable": true
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "material": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string",
+            "nullable": true
+          },
+          "style": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
+      "DateRangeFilter": {
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "properties": {
+          "end_date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "required": [
+          "event_type",
+          "data"
+        ],
+        "properties": {
+          "data": {},
+          "event_timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "FraudRiskFactor": {
+        "type": "object",
+        "required": [
+          "factor",
+          "severity",
+          "description",
+          "recommendation"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "factor": {
+            "type": "string"
+          },
+          "recommendation": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "GeneratePosRequest": {
+        "type": "object",
+        "required": [
+          "supplier_id",
+          "urgency"
+        ],
+        "properties": {
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "product_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "nullable": true
+          },
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "urgency": {
+            "type": "string"
+          }
+        }
+      },
+      "GeneratePosResponse": {
+        "type": "object",
+        "required": [
+          "po_id",
+          "status",
+          "line_items",
+          "total_estimated_cost_cents",
+          "supplier_id",
+          "urgency",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "line_items": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "po_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total_estimated_cost_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "urgency": {
+            "type": "string"
+          }
+        }
+      },
+      "GrowthLaunchCampaignRequest": {
+        "type": "object",
+        "required": [
+          "campaign_name",
+          "campaign_type",
+          "budget",
+          "target_audience",
+          "channels",
+          "start_date"
+        ],
+        "properties": {
+          "budget": {
+            "type": "number",
+            "format": "double"
+          },
+          "campaign_name": {
+            "type": "string"
+          },
+          "campaign_type": {
+            "type": "string"
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content": {
+            "nullable": true
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "goals": {
+            "nullable": true
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "target_audience": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "GrowthLaunchCampaignResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "campaign_name",
+          "campaign_type",
+          "status",
+          "budget",
+          "projected_reach",
+          "start_date",
+          "created_at"
+        ],
+        "properties": {
+          "budget": {
+            "type": "number",
+            "format": "double"
+          },
+          "campaign_name": {
+            "type": "string"
+          },
+          "campaign_type": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "projected_reach": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "HistoricalPoint": {
+        "type": "object",
+        "required": [
+          "date",
+          "value"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revenue": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ImageIssue": {
+        "type": "object",
+        "required": [
+          "issue_type",
+          "severity",
+          "description",
+          "suggestion"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "issue_type": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": "string"
+          }
+        }
+      },
+      "JobStatus": {
+        "type": "string",
+        "enum": [
+          "Queued",
+          "Processing",
+          "Rendering",
+          "Completed",
+          "Failed",
+          "Cancelled"
+        ]
+      },
+      "LeadScoreComponents": {
+        "type": "object",
+        "required": [
+          "order_volume",
+          "spending",
+          "recency",
+          "engagement",
+          "product_diversity",
+          "verification",
+          "loyalty"
+        ],
+        "properties": {
+          "engagement": {
+            "type": "number",
+            "format": "double"
+          },
+          "loyalty": {
+            "type": "number",
+            "format": "double"
+          },
+          "order_volume": {
+            "type": "number",
+            "format": "double"
+          },
+          "product_diversity": {
+            "type": "number",
+            "format": "double"
+          },
+          "recency": {
+            "type": "number",
+            "format": "double"
+          },
+          "spending": {
+            "type": "number",
+            "format": "double"
+          },
+          "verification": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "LeadScoreMetrics": {
+        "type": "object",
+        "required": [
+          "total_orders",
+          "total_spent",
+          "avg_order_value",
+          "orders_last_30d",
+          "unique_products",
+          "account_age_days"
+        ],
+        "properties": {
+          "account_age_days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "avg_order_value": {
+            "type": "number",
+            "format": "double"
+          },
+          "orders_last_30d": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_orders": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_spent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unique_products": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MonthlyCsat": {
+        "type": "object",
+        "required": [
+          "month",
+          "average_score",
+          "survey_count"
+        ],
+        "properties": {
+          "average_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "month": {
+            "type": "string"
+          },
+          "survey_count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "OfferDetails": {
+        "type": "object",
+        "required": [
+          "offer_type",
+          "description",
+          "terms",
+          "valid_until"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "offer_type": {
+            "type": "string"
+          },
+          "terms": {
+            "type": "string"
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OrderHistoryEntry": {
+        "type": "object",
+        "required": [
+          "event",
+          "timestamp"
+        ],
+        "properties": {
+          "event": {
+            "type": "string"
+          },
+          "ip_address": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OrderHistoryUserInfo"
+              }
+            ],
+            "nullable": true
+          },
+          "user_agent": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "OrderHistoryUserInfo": {
+        "type": "object",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_id": {
+            "type": "string"
+          }
+        }
+      },
+      "OrderTimelineEntry": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "event"
+        ],
+        "properties": {
+          "event": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PricingFactor": {
+        "type": "object",
+        "required": [
+          "name",
+          "value",
+          "impact",
+          "weight"
+        ],
+        "properties": {
+          "impact": {
+            "type": "number",
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          },
+          "weight": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "RecState": {
+        "type": "object",
+        "required": [
+          "score",
+          "is_product_based",
+          "is_order_based",
+          "is_category_based"
+        ],
+        "properties": {
+          "is_category_based": {
+            "type": "boolean"
+          },
+          "is_order_based": {
+            "type": "boolean"
+          },
+          "is_product_based": {
+            "type": "boolean"
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "RecommendedProduct": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "similarity_score"
+        ],
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "similarity_score": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "RfqAuditLog": {
+        "type": "object",
+        "required": [
+          "id",
+          "rfq_id",
+          "action",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "changes": {
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from_status": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "rfq_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to_status": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "RfqLineItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "rfq_id",
+          "tenant_id",
+          "name",
+          "quantity",
+          "unit_price_cents",
+          "tax_rate",
+          "tax_amount_cents",
+          "discount_percentage",
+          "discount_amount_cents",
+          "total_cents",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "discount_amount_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "discount_percentage": {
+            "type": "number",
+            "format": "double"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "rfq_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "tax_amount_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tax_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RfqListQuery": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "nullable": true
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "RfqQuote": {
+        "type": "object",
+        "required": [
+          "id",
+          "rfq_id",
+          "tenant_id",
+          "quote_number",
+          "status",
+          "total_amount_cents",
+          "currency",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "delivery_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "payment_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "quote_number": {
+            "type": "string"
+          },
+          "rfq_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total_amount_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "vendor_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "RfqQuoteItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "quote_id",
+          "name",
+          "quantity",
+          "unit_price_cents",
+          "tax_rate",
+          "tax_amount_cents",
+          "discount_percentage",
+          "discount_amount_cents",
+          "total_cents",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "discount_amount_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "discount_percentage": {
+            "type": "number",
+            "format": "double"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "quote_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rfq_line_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "tax_amount_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tax_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "total_cents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RfqRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "rfq_number",
+          "status",
+          "total_value",
+          "currency",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "billing_address": {
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "delivery_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "payment_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "required_delivery_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rfq_number": {
+            "type": "string"
+          },
+          "shipping_address": {
+            "nullable": true
+          },
+          "status": {
+            "type": "string"
+          },
+          "target_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total_value": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "SatisfactionLevel": {
+        "type": "string",
+        "enum": [
+          "very_low",
+          "low",
+          "neutral",
+          "high",
+          "very_high"
+        ]
+      },
+      "SatisfactionScore": {
+        "type": "object",
+        "required": [
+          "satisfaction_level",
+          "score",
+          "factors",
+          "trend"
+        ],
+        "properties": {
+          "factors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "satisfaction_level": {
+            "$ref": "#/components/schemas/SatisfactionLevel"
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          },
+          "trend": {
+            "type": "string"
+          }
+        }
+      },
+      "ScoreComponent": {
+        "type": "object",
+        "required": [
+          "name",
+          "score",
+          "weight",
+          "description",
+          "improvement_tips"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "improvement_tips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          },
+          "weight": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ScoreLeadRequest": {
+        "type": "object",
+        "required": [
+          "company_domain",
+          "recent_page_views"
+        ],
+        "properties": {
+          "company_domain": {
+            "type": "string"
+          },
+          "company_size": {
+            "type": "string",
+            "nullable": true
+          },
+          "industry": {
+            "type": "string",
+            "nullable": true
+          },
+          "recent_page_views": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ScoreLeadResponse": {
+        "type": "object",
+        "required": [
+          "lead_score",
+          "conversion_probability",
+          "recommendation",
+          "scoring_factors",
+          "scored_at",
+          "cached"
+        ],
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "conversion_probability": {
+            "type": "number",
+            "format": "double"
+          },
+          "lead_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "recommendation": {
+            "type": "string"
+          },
+          "scored_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scoring_factors": {
+            "$ref": "#/components/schemas/ScoringFactors"
+          }
+        }
+      },
+      "ScoringFactors": {
+        "type": "object",
+        "required": [
+          "page_view_score",
+          "recency_score",
+          "company_size_score",
+          "industry_fit_score",
+          "historical_engagement_score"
+        ],
+        "properties": {
+          "company_size_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "historical_engagement_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "industry_fit_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "page_view_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "recency_score": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SemanticSearchRequest": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "filters": {
+            "nullable": true
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "SemanticSearchResponse": {
+        "type": "object",
+        "required": [
+          "results",
+          "query",
+          "total",
+          "latency_ms"
+        ],
+        "properties": {
+          "latency_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "query": {
+            "type": "string"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SemanticSearchResult"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SemanticSearchResult": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "sku",
+          "score"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          },
+          "sku": {
+            "type": "string"
+          }
+        }
+      },
+      "SentimentAnalysis": {
+        "type": "object",
+        "required": [
+          "positive",
+          "neutral",
+          "negative",
+          "key_topics"
+        ],
+        "properties": {
+          "key_topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "negative": {
+            "type": "number",
+            "format": "double"
+          },
+          "neutral": {
+            "type": "number",
+            "format": "double"
+          },
+          "positive": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SentimentType": {
+        "type": "string",
+        "enum": [
+          "very_negative",
+          "negative",
+          "neutral",
+          "positive",
+          "very_positive"
+        ]
+      },
+      "SubmitReasonRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "TicketCategory": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "sub_categories",
+          "assigned_team",
+          "priority",
+          "keywords",
+          "sla_hours"
+        ],
+        "properties": {
+          "assigned_team": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "sla_hours": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sub_categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TicketProcessedResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "ticket_id",
+          "category",
+          "priority",
+          "sentiment",
+          "satisfaction",
+          "assigned_team",
+          "processed_at"
+        ],
+        "properties": {
+          "assigned_team": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "processed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "satisfaction": {
+            "type": "string"
+          },
+          "sentiment": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          }
+        }
+      },
+      "TriageAnalyticsResponse": {
+        "type": "object",
+        "required": [
+          "period",
+          "total_tickets",
+          "avg_sentiment_score",
+          "avg_satisfaction_score",
+          "category_distribution",
+          "sentiment_distribution",
+          "satisfaction_distribution",
+          "priority_distribution",
+          "avg_processing_time_ms"
+        ],
+        "properties": {
+          "avg_processing_time_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "avg_satisfaction_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "avg_sentiment_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "category_distribution": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "period": {
+            "type": "string"
+          },
+          "priority_distribution": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "satisfaction_distribution": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "sentiment_distribution": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "total_tickets": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TriageCustomerHistory": {
+        "type": "object",
+        "required": [
+          "previous_tickets",
+          "avg_satisfaction",
+          "is_vip",
+          "is_new"
+        ],
+        "properties": {
+          "avg_satisfaction": {
+            "type": "number",
+            "format": "double"
+          },
+          "is_new": {
+            "type": "boolean"
+          },
+          "is_vip": {
+            "type": "boolean"
+          },
+          "previous_tickets": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "TriageSentimentAnalysis": {
+        "type": "object",
+        "required": [
+          "sentiment_type",
+          "sentiment_score",
+          "confidence",
+          "key_emotions",
+          "urgent_keywords"
+        ],
+        "properties": {
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "key_emotions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sentiment_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "sentiment_type": {
+            "$ref": "#/components/schemas/SentimentType"
+          },
+          "urgent_keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UpdateRfqRequest": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "delivery_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadata": {
+            "nullable": true
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "payment_terms": {
+            "type": "string",
+            "nullable": true
+          },
+          "target_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      }
+    }
+  }
+}

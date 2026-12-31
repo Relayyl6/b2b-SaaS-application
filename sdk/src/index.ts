@@ -1,9 +1,16 @@
 export * from './types';
 export * from './client';
 export * from './crm_client';
-
 export * from './catalog_client';
 export * from './orders_client';
 export * from './sdk';
-
 export * from './inventory_client';
+export * from './sales_client';
+export * from './rfq_client';
+export * from './growth_client';
+export * from './data_client';
+export * from './commerce_client';
+export * from './infra_client';
+export * from './security_client';
+export * from './analytics_client';
+export * from './webhook_client';

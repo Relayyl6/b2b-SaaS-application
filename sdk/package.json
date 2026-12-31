@@ -1,12 +1,21 @@
 {
-  "name": "@b2b/sdk",
+  "name": "fabric-io",
   "version": "1.0.0",
+  "description": "Commerce-as-a-Service Fabric SDK",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "scripts": {
-    "build": "tsc"
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
+    "openapi-typescript": "^7.13.0",
     "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "pg": "^8.23.0"
   }
 }
